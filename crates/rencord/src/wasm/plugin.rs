@@ -6,6 +6,9 @@
 //!
 //! A trap, running out of fuel or an unreadable answer panics, so that
 //! `Entry::guarded` disables the plugin like a native one that panicked.
+//! Re-enabling it starts over with a fresh instance.
+//!
+//! The answer must be a separate allocation from the input: the host frees both.
 
 use crate::wasm::abi::{unpack_ptr_len, FUEL_BUDGET};
 use crate::wasm::manifest::Manifest;
@@ -31,6 +34,9 @@ pub struct WasmPlugin {
     meta: PluginMeta,
     setting_defs: Vec<SettingDef>,
     exports: HashSet<String>,
+    /// Kept to replace a broken instance.
+    engine: Engine,
+    module: Module,
     /// In a `RefCell` because `message_actions` only gets `&self`.
     guest: RefCell<Guest>,
     action_ids: RefCell<HashSet<&'static str>>,
@@ -43,7 +49,7 @@ struct Guest {
     dealloc: TypedFunc<(i32, i32), ()>,
     instance: wasmi::Instance,
     /// Set while a call runs, and left set if it fails: the guest's memory
-    /// can't be trusted after a trap.
+    /// can't be trusted after a trap. Only `start` replaces the instance.
     broken: bool,
 }
 
@@ -94,35 +100,15 @@ impl WasmPlugin {
         let engine = Engine::new(Config::default().consume_fuel(true));
         let module = Module::new(&engine, wasm_bytes).map_err(|e| format!("invalid module: {e}"))?;
 
-        let limits = StoreLimitsBuilder::new()
-            .memory_size(MEMORY_LIMIT)
-            .memories(1)
-            .table_elements(TABLE_LIMIT)
-            .tables(1)
-            .trap_on_grow_failure(true)
-            .build();
-        let mut store = Store::new(&engine, limits);
-        store.limiter(|limits| limits);
-        // A `start` section runs during instantiation.
-        store.set_fuel(FUEL_BUDGET).map_err(|e| e.to_string())?;
-        // Nothing is defined in the linker: a module with imports fails here.
-        let instance = Linker::new(&engine)
-            .instantiate_and_start(&mut store, &module)
-            .map_err(|e| format!("couldn't instantiate: {e}"))?;
-
-        let memory = instance.get_memory(&store, "memory").ok_or("missing export `memory`")?;
-        let alloc = instance
-            .get_typed_func(&store, "rc_alloc")
-            .map_err(|e| format!("bad export `rc_alloc`: {e}"))?;
-        let dealloc = instance
-            .get_typed_func(&store, "rc_dealloc")
-            .map_err(|e| format!("bad export `rc_dealloc`: {e}"))?;
+        let guest = Guest::new(&engine, &module)?;
 
         Ok(WasmPlugin {
             meta: manifest.to_plugin_meta(),
             setting_defs: manifest.setting_defs(),
             exports: module.exports().map(|e| e.name().to_owned()).collect(),
-            guest: RefCell::new(Guest { store, memory, alloc, dealloc, instance, broken: false }),
+            engine,
+            module,
+            guest: RefCell::new(guest),
             action_ids: RefCell::default(),
         })
     }
@@ -150,11 +136,12 @@ impl WasmPlugin {
         if let Some(known) = ids.get(id) {
             return known;
         }
-        assert!(
-            ids.len() < MAX_ACTION_IDS && id.len() <= MAX_ACTION_ID_LEN,
-            "WASM plugin {} has too many or too long action ids",
-            self.meta.id
-        );
+        if ids.len() >= MAX_ACTION_IDS || id.len() > MAX_ACTION_ID_LEN {
+            // `lib.rs` can't disable a plugin from `message_actions`; being
+            // broken makes its next hook do so.
+            self.guest.borrow_mut().broken = true;
+            panic!("WASM plugin {} has too many or too long action ids", self.meta.id);
+        }
         let id: &'static str = Box::leak(id.into());
         ids.insert(id);
         id
@@ -162,6 +149,34 @@ impl WasmPlugin {
 }
 
 impl Guest {
+    fn new(engine: &Engine, module: &Module) -> Result<Guest, String> {
+        let limits = StoreLimitsBuilder::new()
+            .memory_size(MEMORY_LIMIT)
+            .memories(1)
+            .table_elements(TABLE_LIMIT)
+            .tables(1)
+            .trap_on_grow_failure(true)
+            .build();
+        let mut store = Store::new(engine, limits);
+        store.limiter(|limits| limits);
+        // A `start` section runs during instantiation.
+        store.set_fuel(FUEL_BUDGET).map_err(|e| e.to_string())?;
+        // Nothing is defined in the linker: a module with imports fails here.
+        let instance = Linker::new(engine)
+            .instantiate_and_start(&mut store, module)
+            .map_err(|e| format!("couldn't instantiate: {e}"))?;
+
+        let memory = instance.get_memory(&store, "memory").ok_or("missing export `memory`")?;
+        let alloc = instance
+            .get_typed_func(&store, "rc_alloc")
+            .map_err(|e| format!("bad export `rc_alloc`: {e}"))?;
+        let dealloc = instance
+            .get_typed_func(&store, "rc_dealloc")
+            .map_err(|e| format!("bad export `rc_dealloc`: {e}"))?;
+
+        Ok(Guest { store, memory, alloc, dealloc, instance, broken: false })
+    }
+
     /// One hook call; the fuel budget covers allocating, running and freeing.
     fn call<I: Serialize, O: DeserializeOwned>(&mut self, name: &str, input: &I) -> Result<O, String> {
         let err = |e: wasmi::Error| e.to_string();
@@ -200,6 +215,13 @@ impl Plugin for WasmPlugin {
     }
 
     fn start(&mut self, cx: &Cx) {
+        let guest = self.guest.get_mut();
+        if guest.broken {
+            match Guest::new(&self.engine, &self.module) {
+                Ok(fresh) => *guest = fresh,
+                Err(e) => panic!("WASM plugin {} couldn't restart: {e}", self.meta.id),
+            }
+        }
         self.call_hook::<_, IgnoredAny>("rc_start", &json!({ "cx": context(cx) }));
     }
 
@@ -463,7 +485,7 @@ mod tests {
     }
 
     #[test]
-    fn a_plugin_that_has_trapped_stays_broken() {
+    fn a_plugin_that_has_trapped_fails_every_hook_until_restarted() {
         // lib.rs can't disable a plugin from `message_actions`; its next hook must.
         let mut p = load(&guest(
             r#"(func (export "rc_message_actions") (param i32 i32) (result i64) unreachable)"#,
@@ -472,6 +494,66 @@ mod tests {
         let cx = Cx { me: None, settings: &s };
         assert!(panics(|| p.message_actions(&cx, &Message::default())));
         assert!(panics(|| p.typing(&cx, Id(1))));
+    }
+
+    /// A `Rencord` with `plugin` as its last, enabled entry.
+    fn hosting(plugin: WasmPlugin) -> (crate::Rencord, usize) {
+        let mut r = crate::Rencord::load(None);
+        let meta = plugin.meta();
+        r.entries.push(crate::Entry {
+            plugin: Box::new(plugin),
+            meta,
+            enabled: true,
+            settings: settings(),
+            crashed: None,
+        });
+        let index = r.entries.len() - 1;
+        (r, index)
+    }
+
+    /// `rc_typing` traps; `rc_reply_mention` answers `false`; no `rc_start`.
+    const HALF_BROKEN: &str = r#"(data (i32.const 0) "false")
+        (func (export "rc_typing") (param i32 i32) (result i64) unreachable)
+        (func (export "rc_reply_mention") (param i32 i32) (result i64) (i64.const 5))"#;
+
+    #[test]
+    fn re_enabling_a_trapped_plugin_gives_it_a_fresh_instance() {
+        let (mut r, i) = hosting(load(&guest(HALF_BROKEN)));
+        r.typing(Id(1));
+        assert!(!r.entries[i].enabled);
+
+        r.set_enabled(i, true);
+        assert!(r.entries[i].enabled, "re-enabling crashed it again");
+        assert!(!r.reply_mention(Id(1), Id(2)));
+        assert!(r.entries[i].enabled && r.entries[i].crashed.is_none());
+
+        // The hook that really is broken still disables it.
+        r.typing(Id(1));
+        assert!(!r.entries[i].enabled);
+    }
+
+    #[test]
+    fn too_many_action_ids_breaks_the_plugin_until_it_is_re_enabled() {
+        let ids: Vec<_> = (0..=MAX_ACTION_IDS).map(|i| json!({ "id": format!("cap{i}"), "label": "l" })).collect();
+        let reply = serde_json::to_string(&ids).unwrap().replace('"', "\\\"");
+        let len = serde_json::to_string(&ids).unwrap().len();
+        let (mut r, i) = hosting(load(&guest(&format!(
+            r#"(data (i32.const 0) "false")
+               (data (i32.const 8) "{reply}")
+               (func (export "rc_reply_mention") (param i32 i32) (result i64) (i64.const 5))
+               (func (export "rc_message_actions") (param i32 i32) (result i64)
+                 (i64.const {packed}))"#,
+            packed = crate::wasm::abi::pack_ptr_len(8, len as u32)
+        ))));
+
+        assert!(r.message_actions(&Message::default()).iter().all(|(owner, _)| *owner != i));
+        r.typing(Id(1)); // not exported, but the plugin is broken
+        assert!(!r.entries[i].enabled);
+        assert!(r.entries[i].crashed.is_some());
+
+        r.set_enabled(i, true);
+        assert!(!r.reply_mention(Id(1), Id(2)));
+        assert!(r.entries[i].enabled);
     }
 
     #[test]
