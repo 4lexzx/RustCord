@@ -62,6 +62,38 @@ pub enum ActionOutcome {
     OpenUrl(String),
 }
 
+/// A small icon a plugin draws next to a user's name.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Badge {
+    pub icon: String,
+    pub tooltip: String,
+}
+
+/// A button a plugin adds to the composer's toolbar.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ComposerButton {
+    pub icon: String,
+    pub tooltip: String,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum UrlAction {
+    /// Open the address as the client normally would.
+    #[default]
+    Default,
+    /// The plugin dealt with it; the client does nothing further.
+    Handled,
+}
+
+/// Something a plugin asks the client to do on its behalf.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum HostAction {
+    OpenExternal { uri: String },
+    QuestEnroll { quest_id: Id },
+    QuestHeartbeat { quest_id: Id, terminal: bool },
+    QuestVideoProgress { quest_id: Id, timestamp_secs: u32 },
+}
+
 /// A Rencord plugin. Every hook has a no-op default, so a plugin only
 /// implements what it needs.
 pub trait Plugin: Send {
@@ -114,6 +146,52 @@ pub trait Plugin: Send {
 
     fn run_message_action(&mut self, _cx: &Cx, _action: &str, _msg: &mut Message) -> ActionOutcome {
         ActionOutcome::Nothing
+    }
+
+    /// Extra badges to draw next to `user`'s name.
+    fn decorate_user(&mut self, _cx: &Cx, _user: &discord::model::User) -> Vec<Badge> {
+        Vec::new()
+    }
+
+    /// Narrow the emoji picker's list. Each candidate is an emoji id and
+    /// whether it's usable without this plugin. Return the ids to show, or
+    /// `None` to leave the list alone.
+    fn filter_emoji(&mut self, _cx: &Cx, _candidates: &[(Id, bool)]) -> Option<Vec<Id>> {
+        None
+    }
+
+    /// Extra emoji (names or ids) to offer on a message's hover toolbar.
+    fn quick_reactions(&mut self, _cx: &Cx, _msg: &Message) -> Vec<String> {
+        Vec::new()
+    }
+
+    /// A replacement address to load an attached image from.
+    fn resolve_image_url(&mut self, _cx: &Cx, _attachment: &discord::model::Attachment) -> Option<String> {
+        None
+    }
+
+    /// Called before a link is opened.
+    fn before_open_url(&mut self, _cx: &Cx, _url: &str) -> UrlAction {
+        UrlAction::Default
+    }
+
+    /// A user was banned from `guild`.
+    fn ban_add(&mut self, _cx: &Cx, _guild: Id, _user: &discord::model::User) {}
+
+    /// A user's ban from `guild` was lifted.
+    fn ban_remove(&mut self, _cx: &Cx, _guild: Id, _user: &discord::model::User) {}
+
+    /// A member joined, moved between or left (`None`) voice channels.
+    fn voice_state_update(&mut self, _cx: &Cx, _guild: Id, _user: Id, _channel: Option<Id>) {}
+
+    /// Called periodically with the current quests.
+    fn tick(&mut self, _cx: &Cx, _quests: &[discord::commerce::Quest]) -> Vec<HostAction> {
+        Vec::new()
+    }
+
+    /// A button to add to the composer's toolbar.
+    fn composer_button(&mut self, _cx: &Cx) -> Option<ComposerButton> {
+        None
     }
 }
 
@@ -180,6 +258,22 @@ impl Entry {
 }
 
 impl Rencord {
+    /// A `Rencord` holding just these plugins, all enabled, saving nowhere.
+    #[cfg(test)]
+    pub(crate) fn from_entries(plugins: Vec<Box<dyn Plugin>>) -> Rencord {
+        let entries = plugins
+            .into_iter()
+            .map(|plugin| Entry {
+                meta: plugin.meta(),
+                settings: PluginSettings::new(plugin.settings(), BTreeMap::new()),
+                plugin,
+                enabled: true,
+                crashed: None,
+            })
+            .collect();
+        Self { entries, path: None, me: None, theme: ThemeConfig::default() }
+    }
+
     /// Load built-in plugins and saved settings from `path` (if any).
     pub fn load(path: Option<PathBuf>) -> Self {
         let file: ConfigFile = path
@@ -361,5 +455,196 @@ impl Rencord {
             Some(e) if e.enabled => e.guarded(me, ActionOutcome::Nothing, |p, cx| p.run_message_action(cx, action, msg)),
             _ => ActionOutcome::Nothing,
         }
+    }
+
+    pub fn decorate_user(&mut self, user: &discord::model::User) -> Vec<Badge> {
+        let mut badges = Vec::new();
+        self.each(|p, cx| {
+            badges.extend(p.decorate_user(cx, user));
+            true
+        });
+        badges
+    }
+
+    /// The ids every filtering plugin agrees to show (each one sees what the
+    /// ones before it left), or `None` if no plugin filtered.
+    pub fn filter_emoji(&mut self, candidates: &[(Id, bool)]) -> Option<Vec<Id>> {
+        let mut left = candidates.to_vec();
+        let mut filtered = false;
+        self.each(|p, cx| {
+            if let Some(ids) = p.filter_emoji(cx, &left) {
+                left.retain(|(id, _)| ids.contains(id));
+                filtered = true;
+            }
+            true
+        });
+        filtered.then(|| left.into_iter().map(|(id, _)| id).collect())
+    }
+
+    pub fn quick_reactions(&mut self, msg: &Message) -> Vec<String> {
+        let mut emoji = Vec::new();
+        self.each(|p, cx| {
+            emoji.extend(p.quick_reactions(cx, msg));
+            true
+        });
+        emoji
+    }
+
+    /// The first replacement any plugin offers.
+    pub fn resolve_image_url(&mut self, attachment: &discord::model::Attachment) -> Option<String> {
+        let mut url = None;
+        self.each(|p, cx| {
+            url = p.resolve_image_url(cx, attachment);
+            url.is_none()
+        });
+        url
+    }
+
+    /// `Handled` as soon as one plugin handles it; later ones aren't asked.
+    pub fn before_open_url(&mut self, url: &str) -> UrlAction {
+        let mut action = UrlAction::Default;
+        self.each(|p, cx| {
+            action = p.before_open_url(cx, url);
+            action == UrlAction::Default
+        });
+        action
+    }
+
+    pub fn ban_add(&mut self, guild: Id, user: &discord::model::User) {
+        self.each(|p, cx| {
+            p.ban_add(cx, guild, user);
+            true
+        });
+    }
+
+    pub fn ban_remove(&mut self, guild: Id, user: &discord::model::User) {
+        self.each(|p, cx| {
+            p.ban_remove(cx, guild, user);
+            true
+        });
+    }
+
+    pub fn voice_state_update(&mut self, guild: Id, user: Id, channel: Option<Id>) {
+        self.each(|p, cx| {
+            p.voice_state_update(cx, guild, user, channel);
+            true
+        });
+    }
+
+    pub fn tick(&mut self, quests: &[discord::commerce::Quest]) -> Vec<HostAction> {
+        let mut actions = Vec::new();
+        self.each(|p, cx| {
+            actions.extend(p.tick(cx, quests));
+            true
+        });
+        actions
+    }
+
+    /// (plugin index, button) pairs for the composer's toolbar.
+    pub fn composer_buttons(&mut self) -> Vec<(usize, ComposerButton)> {
+        let me = self.me;
+        self.entries
+            .iter_mut()
+            .enumerate()
+            .filter(|(_, e)| e.enabled)
+            .filter_map(|(i, e)| e.guarded(me, None, |p, cx| p.composer_button(cx)).map(|b| (i, b)))
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn meta() -> PluginMeta {
+        PluginMeta { id: "Probe", name: "Probe", description: "", authors: &[], vencord_equivalent: None, default_enabled: true }
+    }
+
+    #[test]
+    fn decorate_user_is_dispatched_to_every_enabled_plugin() {
+        struct Probe;
+        impl Plugin for Probe {
+            fn meta(&self) -> PluginMeta {
+                meta()
+            }
+            fn decorate_user(&mut self, _cx: &Cx, _user: &discord::model::User) -> Vec<Badge> {
+                vec![Badge { icon: "x".into(), tooltip: "y".into() }]
+            }
+        }
+        let mut r = Rencord::from_entries(vec![Box::new(Probe), Box::new(Probe), Box::new(Probe)]);
+        r.entries[1].enabled = false;
+        let badges = r.decorate_user(&discord::model::User::default());
+        assert_eq!(badges.len(), 2);
+    }
+
+    #[test]
+    fn tick_collects_host_actions_from_every_enabled_plugin() {
+        struct Probe;
+        impl Plugin for Probe {
+            fn meta(&self) -> PluginMeta {
+                meta()
+            }
+            fn tick(&mut self, _cx: &Cx, _quests: &[discord::commerce::Quest]) -> Vec<HostAction> {
+                vec![HostAction::QuestEnroll { quest_id: Id(1) }]
+            }
+        }
+        let mut r = Rencord::from_entries(vec![Box::new(Probe)]);
+        assert_eq!(r.tick(&[]), vec![HostAction::QuestEnroll { quest_id: Id(1) }]);
+    }
+
+    #[test]
+    fn filter_emoji_narrows_the_candidates_plugin_by_plugin() {
+        /// Hides the first candidate it's given.
+        struct Probe;
+        impl Plugin for Probe {
+            fn meta(&self) -> PluginMeta {
+                meta()
+            }
+            fn filter_emoji(&mut self, _cx: &Cx, candidates: &[(Id, bool)]) -> Option<Vec<Id>> {
+                Some(candidates.iter().skip(1).map(|c| c.0).collect())
+            }
+        }
+        let candidates = [(Id(1), true), (Id(2), false), (Id(3), true)];
+        let mut r = Rencord::from_entries(vec![Box::new(Probe), Box::new(Probe)]);
+        assert_eq!(r.filter_emoji(&candidates), Some(vec![Id(3)]));
+        let mut r = Rencord::from_entries(Vec::new());
+        assert_eq!(r.filter_emoji(&candidates), None);
+    }
+
+    #[test]
+    fn before_open_url_stops_at_the_first_plugin_that_handles_it() {
+        struct Probe(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+        impl Plugin for Probe {
+            fn meta(&self) -> PluginMeta {
+                meta()
+            }
+            fn before_open_url(&mut self, _cx: &Cx, _url: &str) -> UrlAction {
+                self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                UrlAction::Handled
+            }
+        }
+        let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let mut r = Rencord::from_entries(vec![Box::new(Probe(calls.clone())), Box::new(Probe(calls.clone()))]);
+        assert_eq!(r.before_open_url("https://example.com"), UrlAction::Handled);
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn composer_buttons_carry_their_plugin_index_and_skip_a_crashing_plugin() {
+        struct Probe(bool);
+        impl Plugin for Probe {
+            fn meta(&self) -> PluginMeta {
+                meta()
+            }
+            fn composer_button(&mut self, _cx: &Cx) -> Option<ComposerButton> {
+                assert!(!self.0, "probe crash");
+                Some(ComposerButton { icon: "mic".into(), tooltip: "Record".into() })
+            }
+        }
+        let mut r = Rencord::from_entries(vec![Box::new(Probe(true)), Box::new(Probe(false))]);
+        let buttons = r.composer_buttons();
+        assert_eq!(buttons.len(), 1);
+        assert_eq!(buttons[0].0, 1);
+        assert!(!r.entries[0].enabled);
     }
 }
