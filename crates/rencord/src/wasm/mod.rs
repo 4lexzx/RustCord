@@ -2,3 +2,6 @@
 
 pub mod abi;
 pub mod manifest;
+pub mod plugin;
+
+pub use plugin::WasmPlugin;
