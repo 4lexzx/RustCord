@@ -11,6 +11,7 @@
 pub mod plugins;
 pub mod settings;
 pub mod theme;
+mod wasm;
 
 pub use settings::{PluginSettings, SettingDef, SettingKind, SettingValue};
 
