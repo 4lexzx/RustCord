@@ -39,8 +39,14 @@ fn is_windows_device_name(plugin_id: &str) -> bool {
         || is_port_device("LPT")
 }
 
+/// Lowercase hex of the id's UTF-8 bytes. Only `0-9a-f` can appear in a filename, and
+/// ids that differ in any byte (including case) get different names on every filesystem.
+fn hex_encode(plugin_id: &str) -> String {
+    plugin_id.bytes().map(|b| format!("{b:02x}")).collect()
+}
+
 fn storage_path(dir: &Path, plugin_id: &str) -> PathBuf {
-    dir.join(format!("{plugin_id}.json"))
+    dir.join(format!("{}.json", hex_encode(plugin_id)))
 }
 
 /// The file contents for `data` owned by `plugin_id`: the id's length as a little-endian
@@ -103,7 +109,7 @@ pub fn save_storage(dir: &Path, plugin_id: &str, data: &[u8]) -> Result<(), Stri
     }
     let framed = frame(plugin_id, data)?;
     let path = storage_path(dir, plugin_id);
-    let tmp = dir.join(format!("{plugin_id}.json.tmp"));
+    let tmp = path.with_extension("json.tmp");
     let result = write_synced(&tmp, &framed).and_then(|()| fs::rename(&tmp, &path));
     if result.is_err() {
         let _ = fs::remove_file(&tmp);
@@ -212,6 +218,20 @@ mod tests {
     }
 
     #[test]
+    fn ids_differing_only_in_case_get_separate_files() {
+        let dir = tempdir();
+        save_storage(dir.path(), "Demo", b"upper").unwrap();
+        save_storage(dir.path(), "demo", b"lower").unwrap();
+
+        assert_ne!(storage_path(dir.path(), "Demo"), storage_path(dir.path(), "demo"));
+        assert!(storage_path(dir.path(), "Demo").exists());
+        assert!(storage_path(dir.path(), "demo").exists());
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
+        assert_eq!(load_storage(dir.path(), "Demo"), b"upper");
+        assert_eq!(load_storage(dir.path(), "demo"), b"lower");
+    }
+
+    #[test]
     fn a_differently_cased_id_does_not_read_another_plugins_data() {
         let dir = tempdir();
         save_storage(dir.path(), "Demo", b"secret").unwrap();
@@ -220,11 +240,19 @@ mod tests {
     }
 
     #[test]
-    fn a_file_whose_header_names_another_id_loads_as_empty() {
-        // Written directly, so the header check is what is being tested. On a case-insensitive
-        // filesystem this is the same file a `demo` load would hit.
+    fn filenames_are_the_hex_of_the_id() {
+        assert_eq!(hex_encode("Demo"), "44656d6f");
+        assert_eq!(hex_encode("demo"), "64656d6f");
         let dir = tempdir();
-        fs::write(dir.path().join("demo.json"), frame("Demo", b"secret").unwrap()).unwrap();
+        assert_eq!(storage_path(dir.path(), "Demo"), dir.path().join("44656d6f.json"));
+    }
+
+    #[test]
+    fn a_file_whose_header_names_another_id_loads_as_empty() {
+        // Written directly, so the header check is what is being tested: this file sits at the
+        // `demo` path but its header names `Demo`.
+        let dir = tempdir();
+        fs::write(storage_path(dir.path(), "demo"), frame("Demo", b"secret").unwrap()).unwrap();
         assert!(load_storage(dir.path(), "demo").is_empty());
     }
 
@@ -232,7 +260,7 @@ mod tests {
     fn a_file_without_a_header_loads_as_empty() {
         let dir = tempdir();
         for contents in [&b"hello"[..], &b""[..], &b"\x04\x00"[..]] {
-            fs::write(dir.path().join("demo.json"), contents).unwrap();
+            fs::write(storage_path(dir.path(), "demo"), contents).unwrap();
             assert!(load_storage(dir.path(), "demo").is_empty(), "contents {contents:?}");
         }
     }
@@ -240,10 +268,11 @@ mod tests {
     #[test]
     fn a_leftover_temp_file_does_not_block_or_leak_into_saves() {
         let dir = tempdir();
-        fs::write(dir.path().join("demo.json.tmp"), b"half-written").unwrap();
+        let tmp = storage_path(dir.path(), "demo").with_extension("json.tmp");
+        fs::write(&tmp, b"half-written").unwrap();
         save_storage(dir.path(), "demo", b"fresh").unwrap();
         assert_eq!(load_storage(dir.path(), "demo"), b"fresh");
-        assert!(!dir.path().join("demo.json.tmp").exists());
+        assert!(!tmp.exists());
     }
 
     #[test]
@@ -251,7 +280,7 @@ mod tests {
         // The header is correct, so only the size check can reject this file.
         let dir = tempdir();
         let oversized = frame("demo", &vec![7u8; STORAGE_CAP_BYTES + 1]).unwrap();
-        fs::write(dir.path().join("demo.json"), oversized).unwrap();
+        fs::write(storage_path(dir.path(), "demo"), oversized).unwrap();
         assert!(load_storage(dir.path(), "demo").is_empty());
     }
 }
