@@ -11,11 +11,13 @@ use std::path::{Path, PathBuf};
 /// Largest blob a plugin may save. Bounds the caller's data only; the header is extra.
 pub const STORAGE_CAP_BYTES: usize = 8 * 1024 * 1024;
 
-/// Whether `plugin_id` can name a file directly inside the storage directory. Ids come from
-/// plugin manifests, so they are rejected rather than rewritten: separators, NUL, and `:`
-/// (a Windows drive prefix or alternate-stream marker) can all escape the directory, `.`/`..`
-/// name the directory itself or its parent, and Windows device names open devices instead of
-/// files.
+/// Whether `plugin_id` is acceptable as a storage owner. The primary protection against
+/// escaping the directory is that filenames are the hex encoding of the id (see
+/// [`hex_encode`]), which must stay: it alone already prevents any escape. These checks are
+/// an additional layer on top of it, rejecting ids that would be unsafe as a raw filename:
+/// separators, NUL, `:` (a Windows drive prefix or alternate-stream marker), `.`/`..` and
+/// Windows device names. Ids come from plugin manifests, so they are rejected rather than
+/// rewritten.
 fn is_valid_plugin_id(plugin_id: &str) -> bool {
     !plugin_id.is_empty()
         && !plugin_id.contains(['/', '\\', '\0', ':'])

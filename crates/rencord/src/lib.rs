@@ -17,7 +17,7 @@ pub use settings::{PluginSettings, SettingDef, SettingKind, SettingValue};
 
 use discord::model::{Id, Message, OutgoingMessage};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use wasm::manifest::Manifest;
@@ -78,17 +78,23 @@ pub struct ComposerButton {
     pub tooltip: String,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// A plugin's answer to a link about to be opened. Part of the plugin ABI:
+/// `"default"` or `{"handled":{"actions":[...]}}`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum UrlAction {
     /// Open the address as the client normally would.
     #[default]
     Default,
-    /// The plugin dealt with it; the client does nothing further.
-    Handled,
+    /// The plugin dealt with it: instead of opening the address, the client
+    /// carries out `actions` (which may be empty).
+    Handled { actions: Vec<HostAction> },
 }
 
-/// Something a plugin asks the client to do on its behalf.
+/// Something a plugin asks the client to do on its behalf. Part of the plugin
+/// ABI: e.g. `{"open_external":{"uri":"..."}}`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum HostAction {
     OpenExternal { uri: String },
     QuestEnroll { quest_id: Id },
@@ -519,6 +525,7 @@ impl Rencord {
         let mut filtered = false;
         self.each(|p, cx| {
             if let Some(ids) = p.filter_emoji(cx, &left) {
+                let ids: HashSet<Id> = ids.into_iter().collect();
                 left.retain(|(id, _)| ids.contains(id));
                 filtered = true;
             }
@@ -546,7 +553,8 @@ impl Rencord {
         url
     }
 
-    /// `Handled` as soon as one plugin handles it; later ones aren't asked.
+    /// `Handled`, with that plugin's actions, as soon as one plugin handles it;
+    /// later ones aren't asked.
     pub fn before_open_url(&mut self, url: &str) -> UrlAction {
         let mut action = UrlAction::Default;
         self.each(|p, cx| {
@@ -762,12 +770,12 @@ mod tests {
             }
             fn before_open_url(&mut self, _cx: &Cx, _url: &str) -> UrlAction {
                 self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                UrlAction::Handled
+                UrlAction::Handled { actions: vec![] }
             }
         }
         let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let mut r = Rencord::from_entries(vec![Box::new(Probe(calls.clone())), Box::new(Probe(calls.clone()))]);
-        assert_eq!(r.before_open_url("https://example.com"), UrlAction::Handled);
+        assert_eq!(r.before_open_url("https://example.com"), UrlAction::Handled { actions: vec![] });
         assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
 

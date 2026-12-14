@@ -9,6 +9,7 @@
 //! Re-enabling it starts over with a fresh instance.
 //!
 //! The answer must be a separate allocation from the input: the host frees both.
+//! An answer over 1 MiB counts as unreadable.
 
 use crate::wasm::abi::{unpack_ptr_len, FUEL_BUDGET};
 use crate::wasm::manifest::Manifest;
@@ -33,6 +34,9 @@ const TABLE_LIMIT: usize = 100_000;
 /// only gets this many distinct ones, each this long at most.
 const MAX_ACTION_IDS: usize = 64;
 const MAX_ACTION_ID_LEN: usize = 64;
+/// The longest answer the host reads. Fuel bounds the guest's work, not the
+/// host's work parsing what it returns.
+const MAX_OUTPUT_LEN: usize = 1024 * 1024;
 
 pub struct WasmPlugin {
     meta: PluginMeta,
@@ -100,6 +104,9 @@ fn context(cx: &Cx) -> serde_json::Value {
 }
 
 impl WasmPlugin {
+    /// Instantiates the module, which runs its `start` section if it has one.
+    /// This happens for every installed plugin, including disabled ones (within
+    /// the same fuel and memory limits, and with no imports).
     pub fn load(wasm_bytes: &[u8], manifest: &Manifest) -> Result<WasmPlugin, String> {
         let engine = Engine::new(Config::default().consume_fuel(true));
         let module = Module::new(&engine, wasm_bytes).map_err(|e| format!("invalid module: {e}"))?;
@@ -195,6 +202,9 @@ impl Guest {
             .map_err(|e| e.to_string())?;
 
         let (ptr, len) = unpack_ptr_len(hook.call(&mut self.store, (input_ptr, input_len)).map_err(err)?);
+        if len as usize > MAX_OUTPUT_LEN {
+            return Err(format!("output is {len} bytes, over the {MAX_OUTPUT_LEN}-byte limit"));
+        }
         let bytes = self
             .memory
             .data(&self.store)
@@ -764,7 +774,7 @@ pub(crate) mod tests {
     fn rc_tick_returns_host_actions_from_the_guest() {
         let s = settings();
         let cx = Cx { me: None, settings: &s };
-        let mut p = replying("tick", r#"[{"QuestEnroll":{"quest_id":1}}]"#);
+        let mut p = replying("tick", r#"[{"quest_enroll":{"quest_id":1}}]"#);
         assert_eq!(p.tick(&cx, &[Quest::default()]), vec![HostAction::QuestEnroll { quest_id: Id(1) }]);
     }
 
@@ -797,7 +807,10 @@ pub(crate) mod tests {
             replying("resolve_image_url", r#""https://a.b""#).resolve_image_url(&cx, &Attachment::default()),
             Some("https://a.b".into())
         );
-        assert_eq!(replying("before_open_url", r#""Handled""#).before_open_url(&cx, "u"), UrlAction::Handled);
+        assert_eq!(
+            replying("before_open_url", r#"{"handled":{"actions":[]}}"#).before_open_url(&cx, "u"),
+            UrlAction::Handled { actions: vec![] }
+        );
     }
 
     #[test]
@@ -832,5 +845,111 @@ pub(crate) mod tests {
             // An unreadable answer only panics if the export was really called.
             assert!(panics(|| call(&mut replying(hook, "x"))), "{hook}");
         }
+    }
+
+    /// A guest whose `rc_<hook>` traps unless its input is byte for byte
+    /// `input`, and then answers `reply`.
+    fn expecting(hook: &str, input: &str, reply: &str) -> WasmPlugin {
+        let escape = |s: &str| s.replace('\\', "\\\\").replace('"', "\\\"");
+        load(&guest(&format!(
+            r#"(data (i32.const 8192) "{expected}")
+               (data (i32.const 16384) "{answer}")
+               (func (export "rc_{hook}") (param $ptr i32) (param $len i32) (result i64)
+                 (local $i i32)
+                 (if (i32.ne (local.get $len) (i32.const {input_len})) (then unreachable))
+                 (loop $next
+                   (if (i32.ne (i32.load8_u (i32.add (local.get $ptr) (local.get $i)))
+                               (i32.load8_u (i32.add (i32.const 8192) (local.get $i))))
+                     (then unreachable))
+                   (local.set $i (i32.add (local.get $i) (i32.const 1)))
+                   (br_if $next (i32.lt_u (local.get $i) (local.get $len))))
+                 (i64.const {packed}))"#,
+            expected = escape(input),
+            answer = escape(reply),
+            input_len = input.len(),
+            packed = crate::wasm::abi::pack_ptr_len(16384, reply.len() as u32),
+        )))
+    }
+
+    /// The plugin ABI: changing any of these strings breaks published plugins.
+    #[test]
+    fn the_tick_wire_format_is_pinned() {
+        let input = concat!(
+            r#"{"cx":{"me":"7","settings":{}},"quests":[{"config":{"#,
+            r#""application":{"id":"0","link":null,"name":""},"#,
+            r#""assets":{"game_tile_dark":null,"hero":null,"logotype_dark":null},"#,
+            r#""cta_config":null,"expires_at":"","#,
+            r#""messages":{"game_publisher":"","game_title":"","quest_name":""},"#,
+            r#""rewards_config":{"rewards":[],"rewards_expire_at":null},"#,
+            r#""starts_at":"","task_config_v2":null},"#,
+            r#""id":"5","traffic_metadata_sealed":null,"user_status":null}]}"#,
+        );
+        let reply = concat!(
+            r#"[{"open_external":{"uri":"https://a.b"}},"#,
+            r#"{"quest_enroll":{"quest_id":"5"}},"#,
+            r#"{"quest_heartbeat":{"quest_id":"5","terminal":true}},"#,
+            r#"{"quest_video_progress":{"quest_id":"5","timestamp_secs":9}}]"#,
+        );
+        let s = settings();
+        let cx = Cx { me: Some(Id(7)), settings: &s };
+        let quest = Quest { id: Id(5), ..Default::default() };
+        assert_eq!(
+            expecting("tick", input, reply).tick(&cx, &[quest]),
+            vec![
+                HostAction::OpenExternal { uri: "https://a.b".into() },
+                HostAction::QuestEnroll { quest_id: Id(5) },
+                HostAction::QuestHeartbeat { quest_id: Id(5), terminal: true },
+                HostAction::QuestVideoProgress { quest_id: Id(5), timestamp_secs: 9 },
+            ]
+        );
+    }
+
+    #[test]
+    fn the_before_open_url_wire_format_is_pinned() {
+        let input = r#"{"cx":{"me":null,"settings":{}},"url":"https://a.b"}"#;
+        let s = settings();
+        let cx = Cx { me: None, settings: &s };
+        let open = |reply: &str| expecting("before_open_url", input, reply).before_open_url(&cx, "https://a.b");
+        assert_eq!(open(r#""default""#), UrlAction::Default);
+        assert_eq!(
+            open(r#"{"handled":{"actions":[{"open_external":{"uri":"steam://x"}}]}}"#),
+            UrlAction::Handled { actions: vec![HostAction::OpenExternal { uri: "steam://x".into() }] }
+        );
+    }
+
+    #[test]
+    fn a_handled_url_can_ask_the_host_to_open_something_else() {
+        let uri = "steam://openurl/https://steamcommunity.com/";
+        let reply = format!(r#"{{"handled":{{"actions":[{{"open_external":{{"uri":"{uri}"}}}}]}}}}"#);
+        let (mut r, _) = hosting(replying("before_open_url", &reply));
+        assert_eq!(
+            r.before_open_url("https://steamcommunity.com/"),
+            UrlAction::Handled { actions: vec![HostAction::OpenExternal { uri: uri.into() }] }
+        );
+    }
+
+    #[test]
+    fn a_text_format_module_is_not_accepted() {
+        assert!(WasmPlugin::load(guest("").as_bytes(), &manifest(BARE)).is_err());
+    }
+
+    /// Answers `true`, padded with spaces to `len` bytes.
+    fn answering_with_length(len: usize) -> WasmPlugin {
+        let body = format!(
+            r#"(func (export "rc_typing") (param i32 i32) (result i64)
+                 (memory.fill (i32.const 65536) (i32.const 32) (i32.const {len}))
+                 (i32.store (i32.const 65536) (i32.const 0x65757274))
+                 (i64.const {packed}))"#,
+            packed = crate::wasm::abi::pack_ptr_len(65536, len as u32)
+        );
+        load(&guest(&body).replace(r#"(export "memory") 1"#, r#"(export "memory") 32"#))
+    }
+
+    #[test]
+    fn output_over_1_mib_panics() {
+        let s = settings();
+        let cx = Cx { me: None, settings: &s };
+        assert!(answering_with_length(1024 * 1024).typing(&cx, Id(1)));
+        assert!(panics(|| answering_with_length(1024 * 1024 + 1).typing(&cx, Id(1))));
     }
 }
