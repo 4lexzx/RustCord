@@ -12,8 +12,12 @@
 
 use crate::wasm::abi::{unpack_ptr_len, FUEL_BUDGET};
 use crate::wasm::manifest::Manifest;
-use crate::{ActionOutcome, Cx, DeleteAction, MessageAction, Plugin, PluginMeta, SettingDef, SettingValue};
-use discord::model::{Id, Message, OutgoingMessage};
+use crate::{
+    ActionOutcome, Badge, ComposerButton, Cx, DeleteAction, HostAction, MessageAction, Plugin, PluginMeta, SettingDef,
+    SettingValue, UrlAction,
+};
+use discord::commerce::Quest;
+use discord::model::{Attachment, GuildMember, Id, Message, OutgoingMessage, User};
 use serde::de::{DeserializeOwned, IgnoredAny};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -305,6 +309,72 @@ impl Plugin for WasmPlugin {
             Outcome::RemoveMessage => ActionOutcome::RemoveMessage,
             Outcome::OpenUrl(url) => ActionOutcome::OpenUrl(url),
         }
+    }
+
+    fn decorate_user(&mut self, cx: &Cx, user: &User) -> Vec<Badge> {
+        let input = json!({ "cx": context(cx), "user": user });
+        self.call_hook("rc_decorate_user", &input).unwrap_or_default()
+    }
+
+    /// `candidates` arrive as `[id, usable]` pairs; `null` leaves the list alone.
+    fn filter_emoji(&mut self, cx: &Cx, candidates: &[(Id, bool)]) -> Option<Vec<Id>> {
+        let input = json!({ "cx": context(cx), "candidates": candidates });
+        self.call_hook("rc_filter_emoji", &input).flatten()
+    }
+
+    fn quick_reactions(&mut self, cx: &Cx, msg: &Message) -> Vec<String> {
+        let input = json!({ "cx": context(cx), "message": msg });
+        self.call_hook("rc_quick_reactions", &input).unwrap_or_default()
+    }
+
+    fn resolve_image_url(&mut self, cx: &Cx, attachment: &Attachment) -> Option<String> {
+        let input = json!({ "cx": context(cx), "attachment": attachment });
+        self.call_hook("rc_resolve_image_url", &input).flatten()
+    }
+
+    fn before_open_url(&mut self, cx: &Cx, url: &str) -> UrlAction {
+        let input = json!({ "cx": context(cx), "url": url });
+        self.call_hook("rc_before_open_url", &input).unwrap_or_default()
+    }
+
+    fn member_add(&mut self, cx: &Cx, guild: Id, member: &GuildMember) {
+        let input = json!({ "cx": context(cx), "guild": guild, "member": member });
+        self.call_hook::<_, IgnoredAny>("rc_member_add", &input);
+    }
+
+    fn member_remove(&mut self, cx: &Cx, guild: Id, user: &User) {
+        let input = json!({ "cx": context(cx), "guild": guild, "user": user });
+        self.call_hook::<_, IgnoredAny>("rc_member_remove", &input);
+    }
+
+    fn member_update(&mut self, cx: &Cx, guild: Id, member: &GuildMember) {
+        let input = json!({ "cx": context(cx), "guild": guild, "member": member });
+        self.call_hook::<_, IgnoredAny>("rc_member_update", &input);
+    }
+
+    fn ban_add(&mut self, cx: &Cx, guild: Id, user: &User) {
+        let input = json!({ "cx": context(cx), "guild": guild, "user": user });
+        self.call_hook::<_, IgnoredAny>("rc_ban_add", &input);
+    }
+
+    fn ban_remove(&mut self, cx: &Cx, guild: Id, user: &User) {
+        let input = json!({ "cx": context(cx), "guild": guild, "user": user });
+        self.call_hook::<_, IgnoredAny>("rc_ban_remove", &input);
+    }
+
+    fn voice_state_update(&mut self, cx: &Cx, guild: Id, user: Id, channel: Option<Id>) {
+        let input = json!({ "cx": context(cx), "guild": guild, "user": user, "channel": channel });
+        self.call_hook::<_, IgnoredAny>("rc_voice_state_update", &input);
+    }
+
+    fn tick(&mut self, cx: &Cx, quests: &[Quest]) -> Vec<HostAction> {
+        let input = json!({ "cx": context(cx), "quests": quests });
+        self.call_hook("rc_tick", &input).unwrap_or_default()
+    }
+
+    fn composer_button(&mut self, cx: &Cx) -> Option<ComposerButton> {
+        let input = json!({ "cx": context(cx) });
+        self.call_hook("rc_composer_button", &input).flatten()
     }
 }
 
@@ -679,5 +749,88 @@ mod tests {
         replying("stop", "null").stop(&cx);
         assert!(panics(|| replying("start", "x").start(&cx)));
         assert!(panics(|| replying("stop", "x").stop(&cx)));
+    }
+
+    #[test]
+    fn rc_decorate_user_returns_badges_from_the_guest() {
+        let s = settings();
+        let cx = Cx { me: None, settings: &s };
+        let mut p = replying("decorate_user", r#"[{"icon":"star","tooltip":"Friend"}]"#);
+        let badge = Badge { icon: "star".into(), tooltip: "Friend".into() };
+        assert_eq!(p.decorate_user(&cx, &User::default()), vec![badge]);
+    }
+
+    #[test]
+    fn rc_tick_returns_host_actions_from_the_guest() {
+        let s = settings();
+        let cx = Cx { me: None, settings: &s };
+        let mut p = replying("tick", r#"[{"QuestEnroll":{"quest_id":1}}]"#);
+        assert_eq!(p.tick(&cx, &[Quest::default()]), vec![HostAction::QuestEnroll { quest_id: Id(1) }]);
+    }
+
+    #[test]
+    fn rc_composer_button_absent_export_returns_none() {
+        let s = settings();
+        let cx = Cx { me: None, settings: &s };
+        assert_eq!(load(&guest("")).composer_button(&cx), None);
+    }
+
+    #[test]
+    fn rc_composer_button_returns_the_guests_button_or_none() {
+        let s = settings();
+        let cx = Cx { me: None, settings: &s };
+        let button = ComposerButton { icon: "mic".into(), tooltip: "Record".into() };
+        let mut p = replying("composer_button", r#"{"icon":"mic","tooltip":"Record"}"#);
+        assert_eq!(p.composer_button(&cx), Some(button));
+        assert_eq!(replying("composer_button", "null").composer_button(&cx), None);
+    }
+
+    #[test]
+    fn the_other_data_hooks_return_the_guests_answer() {
+        let s = settings();
+        let cx = Cx { me: None, settings: &s };
+        let candidates = [(Id(1), true), (Id(2), false)];
+        assert_eq!(replying("filter_emoji", r#"["2"]"#).filter_emoji(&cx, &candidates), Some(vec![Id(2)]));
+        assert_eq!(replying("filter_emoji", "null").filter_emoji(&cx, &candidates), None);
+        assert_eq!(replying("quick_reactions", r#"["👍"]"#).quick_reactions(&cx, &Message::default()), ["👍"]);
+        assert_eq!(
+            replying("resolve_image_url", r#""https://a.b""#).resolve_image_url(&cx, &Attachment::default()),
+            Some("https://a.b".into())
+        );
+        assert_eq!(replying("before_open_url", r#""Handled""#).before_open_url(&cx, "u"), UrlAction::Handled);
+    }
+
+    #[test]
+    fn a_plugin_without_the_newer_exports_gets_their_defaults() {
+        let mut p = load(&guest(""));
+        let s = settings();
+        let cx = Cx { me: None, settings: &s };
+        assert!(p.decorate_user(&cx, &User::default()).is_empty());
+        assert_eq!(p.filter_emoji(&cx, &[(Id(1), true)]), None);
+        assert!(p.quick_reactions(&cx, &Message::default()).is_empty());
+        assert_eq!(p.resolve_image_url(&cx, &Attachment::default()), None);
+        assert_eq!(p.before_open_url(&cx, "u"), UrlAction::Default);
+        assert!(p.tick(&cx, &[]).is_empty());
+    }
+
+    #[test]
+    fn notification_hooks_call_the_guest() {
+        let s = settings();
+        let cx = Cx { me: None, settings: &s };
+        let (member, user) = (GuildMember::default(), User::default());
+        type Call<'a> = &'a dyn Fn(&mut WasmPlugin);
+        let hooks: [(&str, Call); 6] = [
+            ("member_add", &|p| p.member_add(&cx, Id(1), &member)),
+            ("member_update", &|p| p.member_update(&cx, Id(1), &member)),
+            ("member_remove", &|p| p.member_remove(&cx, Id(1), &user)),
+            ("ban_add", &|p| p.ban_add(&cx, Id(1), &user)),
+            ("ban_remove", &|p| p.ban_remove(&cx, Id(1), &user)),
+            ("voice_state_update", &|p| p.voice_state_update(&cx, Id(1), Id(2), None)),
+        ];
+        for (hook, call) in hooks {
+            call(&mut replying(hook, "null"));
+            // An unreadable answer only panics if the export was really called.
+            assert!(panics(|| call(&mut replying(hook, "x"))), "{hook}");
+        }
     }
 }
