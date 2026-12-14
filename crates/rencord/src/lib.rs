@@ -19,7 +19,9 @@ use discord::model::{Id, Message, OutgoingMessage};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use wasm::manifest::Manifest;
+use wasm::WasmPlugin;
 
 #[derive(Clone, Debug)]
 pub struct PluginMeta {
@@ -249,6 +251,19 @@ pub struct Rencord {
 }
 
 impl Entry {
+    /// An entry for `plugin`, with its saved state from `file` (or its defaults).
+    fn new(plugin: Box<dyn Plugin>, file: &ConfigFile) -> Entry {
+        let meta = plugin.meta();
+        let saved = file.plugins.get(meta.id);
+        Entry {
+            enabled: saved.map(|s| s.enabled).unwrap_or(meta.default_enabled),
+            settings: PluginSettings::new(plugin.settings(), saved.map(|s| s.settings.clone()).unwrap_or_default()),
+            plugin,
+            meta,
+            crashed: None,
+        }
+    }
+
     /// Run one of the plugin's hooks. A plugin that panics is disabled
     /// instead of taking the client down, and the hook gives `fallback`.
     fn guarded<R>(&mut self, me: Option<Id>, fallback: R, f: impl FnOnce(&mut dyn Plugin, &Cx) -> R) -> R {
@@ -262,6 +277,39 @@ impl Entry {
                 self.crashed = Some("This plugin crashed and was disabled.".into());
                 fallback
             }
+        }
+    }
+}
+
+/// The plugin in `folder` (its `manifest.json` and `plugin.wasm`).
+fn load_wasm_plugin(folder: &Path) -> Result<WasmPlugin, String> {
+    let manifest = Manifest::load(&folder.join("manifest.json"))?;
+    let wasm = folder.join("plugin.wasm");
+    let bytes = std::fs::read(&wasm).map_err(|e| format!("couldn't read {}: {e}", wasm.display()))?;
+    WasmPlugin::load(&bytes, &manifest)
+}
+
+/// Append the plugin in each subfolder of `dir`, in path order. A folder that
+/// doesn't load, or repeats an id already taken, is logged and skipped.
+fn add_wasm_plugins(entries: &mut Vec<Entry>, dir: &Path, file: &ConfigFile) {
+    let read = match std::fs::read_dir(dir) {
+        Ok(read) => read,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
+        Err(e) => return log::error!("couldn't read {}: {e}", dir.display()),
+    };
+    let mut folders: Vec<PathBuf> = read.filter_map(|f| f.ok()).map(|f| f.path()).filter(|p| p.is_dir()).collect();
+    folders.sort();
+    for folder in folders {
+        match load_wasm_plugin(&folder) {
+            Ok(plugin) => {
+                let entry = Entry::new(Box::new(plugin), file);
+                if entries.iter().any(|e| e.meta.id == entry.meta.id) {
+                    log::warn!("skipped {}: plugin id {} is already taken", folder.display(), entry.meta.id);
+                } else {
+                    entries.push(entry);
+                }
+            }
+            Err(e) => log::warn!("skipped {}: {e}", folder.display()),
         }
     }
 }
@@ -283,7 +331,8 @@ impl Rencord {
         Self { entries, path: None, me: None, theme: ThemeConfig::default() }
     }
 
-    /// Load built-in plugins and saved settings from `path` (if any).
+    /// Load built-in plugins, the WASM plugins in the `plugins` folder next to
+    /// `path`, and the saved settings from `path` (if any).
     pub fn load(path: Option<PathBuf>) -> Self {
         let file: ConfigFile = path
             .as_ref()
@@ -291,23 +340,11 @@ impl Rencord {
             .and_then(|s| serde_json::from_str(&s).ok())
             .unwrap_or_default();
 
-        let entries = plugins::builtin()
-            .into_iter()
-            .map(|plugin| {
-                let meta = plugin.meta();
-                let saved = file.plugins.get(meta.id);
-                Entry {
-                    enabled: saved.map(|s| s.enabled).unwrap_or(meta.default_enabled),
-                    settings: PluginSettings::new(
-                        plugin.settings(),
-                        saved.map(|s| s.settings.clone()).unwrap_or_default(),
-                    ),
-                    plugin,
-                    meta,
-                    crashed: None,
-                }
-            })
-            .collect();
+        let mut entries: Vec<Entry> =
+            plugins::builtin().into_iter().map(|plugin| Entry::new(plugin, &file)).collect();
+        if let Some(path) = &path {
+            add_wasm_plugins(&mut entries, &path.with_file_name("plugins"), &file);
+        }
 
         let mut r = Self { entries, path, me: None, theme: file.theme };
         let me = r.me;
@@ -585,6 +622,62 @@ impl Rencord {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::wasm::plugin::tests::{guest, wat_module};
+    use crate::wasm::storage::tests::tempdir;
+
+    const VALID_MANIFEST: &str = r#"{"id":"Good","name":"Good","description":"","author":"a","version":"1",
+        "settings":[{"kind":"bool","key":"loud","label":"Loud","default":false}]}"#;
+    const DUPLICATE_ID_MANIFEST: &str = r#"{"id":"Dup","name":"Dup","description":"","author":"a","version":"1"}"#;
+
+    fn write_plugin_folder(folder: &Path, manifest: &str, wasm: &[u8]) {
+        std::fs::create_dir_all(folder).unwrap();
+        std::fs::write(folder.join("manifest.json"), manifest).unwrap();
+        std::fs::write(folder.join("plugin.wasm"), wasm).unwrap();
+    }
+
+    #[test]
+    fn load_finds_a_valid_plugin_folder_and_skips_an_invalid_one() {
+        let dir = tempdir();
+        let plugins = dir.path().join("plugins");
+        write_plugin_folder(&plugins.join("Good"), VALID_MANIFEST, &wat_module(&guest("")));
+        std::fs::create_dir_all(plugins.join("Bad")).unwrap(); // no manifest.json at all
+        write_plugin_folder(&plugins.join("Broken"), DUPLICATE_ID_MANIFEST, b"not wasm");
+        let r = Rencord::load(Some(dir.path().join("rencord.json")));
+        assert!(r.entries().iter().any(|e| e.meta.id == "Good"));
+        assert_eq!(r.entries().iter().filter(|e| e.meta.id == "Bad").count(), 0);
+        assert_eq!(r.entries().len(), plugins::builtin().len() + 1);
+    }
+
+    #[test]
+    fn load_skips_the_second_plugin_folder_with_a_duplicate_id() {
+        let dir = tempdir();
+        let plugins = dir.path().join("plugins");
+        write_plugin_folder(&plugins.join("First"), DUPLICATE_ID_MANIFEST, &wat_module(&guest("")));
+        write_plugin_folder(&plugins.join("Second"), DUPLICATE_ID_MANIFEST, &wat_module(&guest("")));
+        let r = Rencord::load(Some(dir.path().join("rencord.json")));
+        assert_eq!(r.entries().iter().filter(|e| e.meta.id == "Dup").count(), 1);
+    }
+
+    #[test]
+    fn load_applies_a_wasm_plugins_saved_config_and_starts_it() {
+        let dir = tempdir();
+        let config = dir.path().join("rencord.json");
+        // `rc_start` traps, so a crash shows that the plugin was really started.
+        let trapping = guest(r#"(func (export "rc_start") (param i32 i32) (result i64) unreachable)"#);
+        write_plugin_folder(&dir.path().join("plugins").join("Good"), VALID_MANIFEST, &wat_module(&trapping));
+        let good = |r: &Rencord| {
+            let e = r.entries().iter().find(|e| e.meta.id == "Good").unwrap();
+            (e.enabled, e.settings.get("loud"), e.crashed.is_some())
+        };
+
+        // Nothing saved: disabled, with the manifest's default.
+        assert_eq!(good(&Rencord::load(Some(config.clone()))), (false, SettingValue::Bool(false), false));
+
+        let saved = PluginConfig { enabled: true, settings: [("loud".into(), SettingValue::Bool(true))].into() };
+        let file = ConfigFile { plugins: [("Good".into(), saved)].into(), ..Default::default() };
+        std::fs::write(&config, serde_json::to_string(&file).unwrap()).unwrap();
+        assert_eq!(good(&Rencord::load(Some(config))), (false, SettingValue::Bool(true), true));
+    }
 
     fn meta() -> PluginMeta {
         PluginMeta { id: "Probe", name: "Probe", description: "", authors: &[], vencord_equivalent: None, default_enabled: true }

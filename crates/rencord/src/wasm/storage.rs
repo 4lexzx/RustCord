@@ -124,17 +124,17 @@ fn write_synced(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::env;
     use std::process;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     /// A scratch directory under the OS temp dir, removed when dropped.
-    struct TempDir(PathBuf);
+    pub(crate) struct TempDir(PathBuf);
 
     impl TempDir {
-        fn path(&self) -> &Path {
+        pub(crate) fn path(&self) -> &Path {
             &self.0
         }
     }
@@ -145,7 +145,7 @@ mod tests {
         }
     }
 
-    fn tempdir() -> TempDir {
+    pub(crate) fn tempdir() -> TempDir {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let n = NEXT.fetch_add(1, Ordering::Relaxed);
         let path = env::temp_dir().join(format!("rencord-storage-{}-{n}", process::id()));

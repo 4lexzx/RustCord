@@ -379,14 +379,14 @@ impl Plugin for WasmPlugin {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::settings::PluginSettings;
     use std::panic::{catch_unwind, AssertUnwindSafe};
 
     const BARE: &str = r#"{"id":"x","name":"x","description":"","author":"","version":"0"}"#;
 
-    fn wat_module(src: &str) -> Vec<u8> {
+    pub(crate) fn wat_module(src: &str) -> Vec<u8> {
         wat::parse_str(src).unwrap()
     }
 
@@ -403,7 +403,7 @@ mod tests {
     }
 
     /// A guest with the required exports plus `body`.
-    fn guest(body: &str) -> String {
+    pub(crate) fn guest(body: &str) -> String {
         format!(
             r#"(module
                 (memory (export "memory") 1)
