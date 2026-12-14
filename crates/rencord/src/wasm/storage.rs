@@ -1,30 +1,83 @@
 //! Per-plugin storage: one blob per plugin in a directory, size-capped on write and on read.
+//!
+//! Each file starts with a header naming the plugin id it belongs to, so a file can only be
+//! read back by the exact id that wrote it, even on filesystems that treat `Demo` and `demo`
+//! as the same name.
 
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
-/// Largest blob a plugin may save.
+/// Largest blob a plugin may save. Bounds the caller's data only; the header is extra.
 pub const STORAGE_CAP_BYTES: usize = 8 * 1024 * 1024;
 
 /// Whether `plugin_id` can name a file directly inside the storage directory. Ids come from
 /// plugin manifests, so they are rejected rather than rewritten: separators, NUL, and `:`
-/// (a Windows drive prefix or alternate-stream marker) can all escape the directory, and
-/// `.`/`..` name the directory itself or its parent.
+/// (a Windows drive prefix or alternate-stream marker) can all escape the directory, `.`/`..`
+/// name the directory itself or its parent, and Windows device names open devices instead of
+/// files.
 fn is_valid_plugin_id(plugin_id: &str) -> bool {
     !plugin_id.is_empty()
         && !plugin_id.contains(['/', '\\', '\0', ':'])
         && plugin_id != "."
         && plugin_id != ".."
+        && !is_windows_device_name(plugin_id)
+}
+
+/// Windows treats `CON.anything` and `con ` as the device `CON`: the name before the first
+/// `.`, with trailing spaces ignored, compared case-insensitively.
+fn is_windows_device_name(plugin_id: &str) -> bool {
+    let stem = plugin_id.split('.').next().unwrap_or("").trim_end_matches(' ');
+    let upper = stem.to_ascii_uppercase();
+    let is_port_device = |prefix: &str| {
+        upper
+            .strip_prefix(prefix)
+            .is_some_and(|n| n.len() == 1 && (b'1'..=b'9').contains(&n.as_bytes()[0]))
+    };
+    matches!(upper.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$")
+        || is_port_device("COM")
+        || is_port_device("LPT")
 }
 
 fn storage_path(dir: &Path, plugin_id: &str) -> PathBuf {
     dir.join(format!("{plugin_id}.json"))
 }
 
+/// The file contents for `data` owned by `plugin_id`: the id's length as a little-endian
+/// `u32`, the id's UTF-8 bytes, then the data.
+fn frame(plugin_id: &str, data: &[u8]) -> Result<Vec<u8>, String> {
+    let id = plugin_id.as_bytes();
+    let id_len = u32::try_from(id.len()).map_err(|_| "plugin id is too long".to_string())?;
+    let mut out = Vec::with_capacity(4 + id.len() + data.len());
+    out.extend_from_slice(&id_len.to_le_bytes());
+    out.extend_from_slice(id);
+    out.extend_from_slice(data);
+    Ok(out)
+}
+
+/// Reads the data after a header, or `None` if the header names a different id, is missing,
+/// or the data is over the cap. The header is compared against `id` by its length first, so
+/// the id buffer is sized from the caller's id, never from the file.
+fn read_owned_data(mut file: File, id: &[u8]) -> Option<Vec<u8>> {
+    let mut len = [0u8; 4];
+    file.read_exact(&mut len).ok()?;
+    if u32::from_le_bytes(len) as usize != id.len() {
+        return None;
+    }
+    let mut stored = vec![0u8; id.len()];
+    file.read_exact(&mut stored).ok()?;
+    if stored != id {
+        return None;
+    }
+    // One byte past the cap is enough to detect an oversized file without reading all of it.
+    let mut data = Vec::new();
+    file.take(STORAGE_CAP_BYTES as u64 + 1).read_to_end(&mut data).ok()?;
+    (data.len() <= STORAGE_CAP_BYTES).then_some(data)
+}
+
 /// The plugin's saved blob, or an empty `Vec` if the id is invalid, the file is missing or
-/// unreadable, or the file is larger than the cap (it can only have been written outside
-/// `save_storage`, and is not loaded).
+/// unreadable, its header names a different id (including files from before headers existed),
+/// or its data is over the cap.
 pub fn load_storage(dir: &Path, plugin_id: &str) -> Vec<u8> {
     if !is_valid_plugin_id(plugin_id) {
         return Vec::new();
@@ -32,19 +85,12 @@ pub fn load_storage(dir: &Path, plugin_id: &str) -> Vec<u8> {
     let Ok(file) = File::open(storage_path(dir, plugin_id)) else {
         return Vec::new();
     };
-    // Read at most one byte past the cap, so an oversized file is detected without reading
-    // all of it, even if it grew after any earlier size check.
-    let mut data = Vec::new();
-    let read = file.take(STORAGE_CAP_BYTES as u64 + 1).read_to_end(&mut data);
-    if read.is_err() || data.len() > STORAGE_CAP_BYTES {
-        return Vec::new();
-    }
-    data
+    read_owned_data(file, plugin_id.as_bytes()).unwrap_or_default()
 }
 
-/// Replaces the plugin's blob. The data is written and synced to a temp file in the same
-/// directory, then renamed over the real file, so a crash leaves either the old blob or the
-/// new one. Invalid ids and oversized data are rejected before anything touches the disk.
+/// Replaces the plugin's blob. The framed file is written and synced to a temp file in the
+/// same directory, then renamed over the real file, so a crash leaves either the old blob or
+/// the new one. Invalid ids and oversized data are rejected before anything touches the disk.
 pub fn save_storage(dir: &Path, plugin_id: &str, data: &[u8]) -> Result<(), String> {
     if !is_valid_plugin_id(plugin_id) {
         return Err(format!("invalid plugin id {plugin_id:?}"));
@@ -55,18 +101,19 @@ pub fn save_storage(dir: &Path, plugin_id: &str, data: &[u8]) -> Result<(), Stri
             data.len()
         ));
     }
+    let framed = frame(plugin_id, data)?;
     let path = storage_path(dir, plugin_id);
     let tmp = dir.join(format!("{plugin_id}.json.tmp"));
-    let result = write_synced(&tmp, data).and_then(|()| fs::rename(&tmp, &path));
+    let result = write_synced(&tmp, &framed).and_then(|()| fs::rename(&tmp, &path));
     if result.is_err() {
         let _ = fs::remove_file(&tmp);
     }
     result.map_err(|e| e.to_string())
 }
 
-fn write_synced(path: &Path, data: &[u8]) -> std::io::Result<()> {
+fn write_synced(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let mut file = File::create(path)?;
-    file.write_all(data)?;
+    file.write_all(bytes)?;
     file.sync_all()
 }
 
@@ -117,10 +164,20 @@ mod tests {
     }
 
     #[test]
+    fn data_at_exactly_the_cap_round_trips() {
+        let dir = tempdir();
+        let full = vec![1u8; STORAGE_CAP_BYTES];
+        save_storage(dir.path(), "demo", &full).unwrap();
+        assert_eq!(load_storage(dir.path(), "demo"), full);
+    }
+
+    #[test]
     fn traversal_ids_are_rejected_and_write_nothing_outside_the_directory() {
         let dir = tempdir();
         let escape = format!("../rencord-escape-{}", process::id());
-        let outside = dir.path().parent().unwrap().join(format!("{escape}.json"));
+        // `dir/../<escape>.json` resolves to `<temp-dir>/rencord-escape-<pid>.json`, the spot
+        // an unchecked save would have written to.
+        let outside = dir.path().join(format!("{escape}.json"));
 
         assert!(save_storage(dir.path(), &escape, b"evil").is_err());
         assert!(!outside.exists());
@@ -139,6 +196,48 @@ mod tests {
     }
 
     #[test]
+    fn windows_device_names_are_rejected_whatever_their_case_or_extension() {
+        let dir = tempdir();
+        for id in ["CON", "con", "PRN", "aux", "NUL", "com1", "LPT9", "CONIN$", "conout$"] {
+            assert!(save_storage(dir.path(), id, b"x").is_err(), "saved with id {id:?}");
+        }
+        for id in ["NUL.json", "com5.txt", "CON ", "lpt1 .x"] {
+            assert!(save_storage(dir.path(), id, b"x").is_err(), "saved with id {id:?}");
+        }
+        // Names that only look similar are fine.
+        for id in ["CONSOLE", "COM10", "LPT0", "Console"] {
+            save_storage(dir.path(), id, b"x").unwrap();
+            assert_eq!(load_storage(dir.path(), id), b"x", "id {id:?}");
+        }
+    }
+
+    #[test]
+    fn a_differently_cased_id_does_not_read_another_plugins_data() {
+        let dir = tempdir();
+        save_storage(dir.path(), "Demo", b"secret").unwrap();
+        assert!(load_storage(dir.path(), "demo").is_empty());
+        assert_eq!(load_storage(dir.path(), "Demo"), b"secret");
+    }
+
+    #[test]
+    fn a_file_whose_header_names_another_id_loads_as_empty() {
+        // Written directly, so the header check is what is being tested. On a case-insensitive
+        // filesystem this is the same file a `demo` load would hit.
+        let dir = tempdir();
+        fs::write(dir.path().join("demo.json"), frame("Demo", b"secret").unwrap()).unwrap();
+        assert!(load_storage(dir.path(), "demo").is_empty());
+    }
+
+    #[test]
+    fn a_file_without_a_header_loads_as_empty() {
+        let dir = tempdir();
+        for contents in [&b"hello"[..], &b""[..], &b"\x04\x00"[..]] {
+            fs::write(dir.path().join("demo.json"), contents).unwrap();
+            assert!(load_storage(dir.path(), "demo").is_empty(), "contents {contents:?}");
+        }
+    }
+
+    #[test]
     fn a_leftover_temp_file_does_not_block_or_leak_into_saves() {
         let dir = tempdir();
         fs::write(dir.path().join("demo.json.tmp"), b"half-written").unwrap();
@@ -149,8 +248,10 @@ mod tests {
 
     #[test]
     fn a_file_over_the_cap_on_disk_loads_as_empty() {
+        // The header is correct, so only the size check can reject this file.
         let dir = tempdir();
-        fs::write(dir.path().join("demo.json"), vec![7u8; STORAGE_CAP_BYTES + 1]).unwrap();
+        let oversized = frame("demo", &vec![7u8; STORAGE_CAP_BYTES + 1]).unwrap();
+        fs::write(dir.path().join("demo.json"), oversized).unwrap();
         assert!(load_storage(dir.path(), "demo").is_empty());
     }
 }
