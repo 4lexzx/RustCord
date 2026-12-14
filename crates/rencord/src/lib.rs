@@ -175,6 +175,15 @@ pub trait Plugin: Send {
         UrlAction::Default
     }
 
+    /// A user joined `guild`.
+    fn member_add(&mut self, _cx: &Cx, _guild: Id, _member: &discord::model::GuildMember) {}
+
+    /// A user left `guild` (or was removed from it).
+    fn member_remove(&mut self, _cx: &Cx, _guild: Id, _user: &discord::model::User) {}
+
+    /// A member of `guild` changed (nickname, roles).
+    fn member_update(&mut self, _cx: &Cx, _guild: Id, _member: &discord::model::GuildMember) {}
+
     /// A user was banned from `guild`.
     fn ban_add(&mut self, _cx: &Cx, _guild: Id, _user: &discord::model::User) {}
 
@@ -510,6 +519,27 @@ impl Rencord {
         action
     }
 
+    pub fn member_add(&mut self, guild: Id, member: &discord::model::GuildMember) {
+        self.each(|p, cx| {
+            p.member_add(cx, guild, member);
+            true
+        });
+    }
+
+    pub fn member_remove(&mut self, guild: Id, user: &discord::model::User) {
+        self.each(|p, cx| {
+            p.member_remove(cx, guild, user);
+            true
+        });
+    }
+
+    pub fn member_update(&mut self, guild: Id, member: &discord::model::GuildMember) {
+        self.each(|p, cx| {
+            p.member_update(cx, guild, member);
+            true
+        });
+    }
+
     pub fn ban_add(&mut self, guild: Id, user: &discord::model::User) {
         self.each(|p, cx| {
             p.ban_add(cx, guild, user);
@@ -575,6 +605,25 @@ mod tests {
         r.entries[1].enabled = false;
         let badges = r.decorate_user(&discord::model::User::default());
         assert_eq!(badges.len(), 2);
+    }
+
+    #[test]
+    fn member_add_reaches_every_enabled_plugin() {
+        struct Probe(std::sync::Arc<std::sync::Mutex<Vec<(Id, Id)>>>);
+        impl Plugin for Probe {
+            fn meta(&self) -> PluginMeta {
+                meta()
+            }
+            fn member_add(&mut self, _cx: &Cx, guild: Id, member: &discord::model::GuildMember) {
+                self.0.lock().unwrap().push((guild, member.user.id));
+            }
+        }
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let mut r = Rencord::from_entries(vec![Box::new(Probe(seen.clone())), Box::new(Probe(seen.clone()))]);
+        let mut member = discord::model::GuildMember::default();
+        member.user.id = Id(2);
+        r.member_add(Id(1), &member);
+        assert_eq!(*seen.lock().unwrap(), vec![(Id(1), Id(2)); 2]);
     }
 
     #[test]
