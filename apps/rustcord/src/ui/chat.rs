@@ -5519,6 +5519,10 @@ impl RustCord {
             ui.memory_mut(|m| m.request_focus(id));
         }
         let focused = self.compose.upload_edit.is_none() && self.compose.remove_attachment.is_none() && ui.memory(|m| m.has_focus(id));
+        let composing = self.compose.ime_channel.take() == Some(ch);
+        if focused && ui.input_mut(|i| i.focused && filter_ime_enter(&mut i.events, composing)) {
+            self.compose.ime_channel = Some(ch);
+        }
         // While the command list is up, arrows move in it and Enter/Tab pick.
         let listing = {
             let d = self.drafts.get(&ch).map(String::as_str).unwrap_or("");
@@ -6906,6 +6910,29 @@ fn over_limit(text: &str, premium_type: Option<u8>) -> Option<(usize, usize)> {
     (len > limit).then_some((len, limit))
 }
 
+fn filter_ime_enter(events: &mut Vec<egui::Event>, mut composing: bool) -> bool {
+    use egui::{Event, ImeEvent};
+    let mut confirming = composing;
+    for event in events.iter() {
+        match event {
+            Event::Ime(ImeEvent::Preedit(text)) => {
+                composing = !text.is_empty();
+                confirming |= composing;
+            }
+            Event::Ime(ImeEvent::Commit(_)) => {
+                confirming = true;
+                composing = false;
+            }
+            Event::Ime(ImeEvent::Disabled) => composing = false,
+            _ => {}
+        }
+    }
+    if confirming {
+        events.retain(|e| !matches!(e, Event::Key { key: Key::Enter, pressed: true, .. }));
+    }
+    composing
+}
+
 impl RustCord {
     /// Discord's "Your message is too long." alert (its en-US strings), shown
     /// instead of sending. The same modal as "Accept friend request?" (398 px,
@@ -7015,6 +7042,29 @@ mod tests {
         assert!((h - (280.0 + 4.0 + 2.0 * square + 4.0)).abs() < 0.01, "{h}");
         // Nine: three rows of three.
         assert_eq!(cells(9).0[8], r(2.0 * (square + 4.0), 2.0 * (square + 4.0), square, square));
+    }
+
+    #[test]
+    fn enter_confirms_the_ime_before_it_sends() {
+        use egui::{Event, ImeEvent};
+        let enter = Event::Key { key: Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE };
+        let preedit = Event::Ime(ImeEvent::Preedit("ㄓ".into()));
+        let commit = Event::Ime(ImeEvent::Commit("中".into()));
+        let mut events = vec![preedit.clone()];
+        let composing = filter_ime_enter(&mut events, false);
+        let mut events = vec![enter.clone()];
+        let composing = filter_ime_enter(&mut events, composing);
+        assert!(events.is_empty());
+        let mut events = vec![enter.clone(), commit.clone(), Event::Ime(ImeEvent::Disabled)];
+        assert!(!filter_ime_enter(&mut events, composing));
+        assert_eq!(events, [commit.clone(), Event::Ime(ImeEvent::Disabled)]);
+        let mut events = vec![enter.clone()];
+        assert!(!filter_ime_enter(&mut events, false));
+        assert_eq!(events, [enter.clone()]);
+        let mut events = vec![preedit.clone(), commit.clone(), enter];
+        assert!(!filter_ime_enter(&mut events, false));
+        assert_eq!(events, [preedit, commit]);
+        assert!(!filter_ime_enter(&mut vec![Event::Ime(ImeEvent::Disabled)], true));
     }
 
     #[test]
