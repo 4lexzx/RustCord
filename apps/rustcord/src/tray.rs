@@ -11,6 +11,8 @@
 //! channel and wake it. On Linux it is a StatusNotifierItem on the session bus
 //! (`ksni`), which is what KDE, XFCE and Cinnamon panels show.
 
+use discord::Id;
+
 #[cfg(not(any(windows, target_os = "linux")))]
 use std::sync::mpsc::Receiver;
 
@@ -33,6 +35,9 @@ pub enum TrayAction {
     Quit,
     /// A RustCord notification was clicked.
     Notification,
+    /// A Linux notification was clicked: open that conversation.
+    #[cfg(target_os = "linux")]
+    NotificationAt(Option<Id>, Id),
     /// Linux: the desktop started showing status notifier items again.
     #[cfg(target_os = "linux")]
     TrayUp,
@@ -45,7 +50,9 @@ pub enum TrayAction {
 #[cfg(windows)]
 pub use win::{ask_other_to_show, ask_others_to_quit, cloak, flash_taskbar, from_tray, has_taskbar_button, is_foreground, notify, others_running, remove, round_corners, set_badge, set_quitting, set_tray_state, taskbar_restarted, set_window_icons, start, start_minimized, system_animations, system_high_contrast, system_light_theme, take_keyboard_focus, to_tray};
 #[cfg(target_os = "linux")]
-pub use linux::{notify, remove, set_notify_runtime, start};
+pub use linux::{
+    notify, notify_message, remove, set_notify_runtime, start, take_notification_clicks,
+};
 
 #[cfg(not(any(windows, target_os = "linux")))]
 pub fn start(_: eframe::egui::Context) -> Option<Receiver<TrayAction>> {
@@ -78,6 +85,20 @@ pub fn set_window_icons(_: isize) {}
 /// is all there is.
 #[cfg(not(any(windows, target_os = "linux")))]
 pub fn notify(_: &str, _: &str) {}
+
+/// A DM or a mention: like [`notify`], and on Linux a click on it opens the
+/// conversation it was about.
+#[cfg(not(target_os = "linux"))]
+pub fn notify_message(_: Option<Id>, _: Id, title: &str, text: &str) {
+    notify(title, text);
+}
+
+/// Clicks on notifications waiting to be opened (Linux has them; elsewhere a
+/// click reaches the app through the tray icon).
+#[cfg(not(target_os = "linux"))]
+pub fn take_notification_clicks() -> Vec<TrayAction> {
+    Vec::new()
+}
 #[cfg(not(windows))]
 pub fn flash_taskbar(_: isize) {}
 #[cfg(not(windows))]
@@ -166,6 +187,8 @@ pub fn system_high_contrast() -> bool {
 #[cfg(target_os = "linux")]
 mod linux {
     use super::TrayAction;
+    use discord::Id;
+    use std::collections::{HashMap, VecDeque};
     use std::sync::mpsc::{Receiver, Sender};
     use std::sync::{Mutex, OnceLock};
 
@@ -260,6 +283,7 @@ mod linux {
     /// the desktop has no StatusNotifier host.
     pub fn start(ctx: eframe::egui::Context) -> Option<Receiver<TrayAction>> {
         use ksni::blocking::TrayMethods;
+        let _ = CTX.set(ctx.clone());
         let (tx, rx) = std::sync::mpsc::channel();
         match (Tray { tx, ctx }).spawn() {
             Ok(handle) => {
@@ -291,33 +315,71 @@ mod linux {
         let _ = RUNTIME.set(handle);
     }
 
+    /// The UI, woken when a notification is clicked.
+    static CTX: OnceLock<eframe::egui::Context> = OnceLock::new();
+
+    /// Where each notification on screen came from, by the daemon's id, so a
+    /// click opens the conversation it was about.
+    static SHOWN: OnceLock<Mutex<HashMap<u32, (Option<Id>, Id)>>> = OnceLock::new();
+
+    /// Clicks waiting for the app to open them.
+    static CLICKS: OnceLock<Mutex<VecDeque<TrayAction>>> = OnceLock::new();
+
+    /// The click listener runs once, with the first notification.
+    static LISTENING: OnceLock<()> = OnceLock::new();
+
+    fn shown() -> &'static Mutex<HashMap<u32, (Option<Id>, Id)>> {
+        SHOWN.get_or_init(Default::default)
+    }
+
+    fn clicks() -> &'static Mutex<VecDeque<TrayAction>> {
+        CLICKS.get_or_init(Default::default)
+    }
+
+    /// Clicks on notifications waiting to be opened.
+    pub fn take_notification_clicks() -> Vec<TrayAction> {
+        clicks().lock().map(|mut queue| queue.drain(..).collect()).unwrap_or_default()
+    }
+
     /// A desktop notification on the session bus
     /// (`org.freedesktop.Notifications`), silent like the Windows one
     /// (RustCord plays its own sound).
     pub fn notify(title: &str, text: &str) {
+        send(title, text, None);
+    }
+
+    /// The same, and a click on it opens the conversation it was about.
+    pub fn notify_message(guild: Option<Id>, channel: Id, title: &str, text: &str) {
+        send(title, text, Some((guild, channel)));
+    }
+
+    fn send(title: &str, text: &str, at: Option<(Option<Id>, Id)>) {
         let Some(runtime) = RUNTIME.get() else {
             return;
         };
         let title = title.to_string();
         let text = text.to_string();
         runtime.spawn(async move {
-            if let Err(e) = send(&title, &text).await {
+            if let Err(e) = post(&title, &text, at).await {
                 log::warn!("notification: {e}");
             }
         });
     }
 
-    async fn send(title: &str, text: &str) -> zbus::Result<()> {
+    async fn post(title: &str, text: &str, at: Option<(Option<Id>, Id)>) -> zbus::Result<()> {
         let connection = zbus::Connection::session().await?;
         let mut hints = std::collections::HashMap::new();
         // The app's own icon in the notification, and no sound of its own:
         // RustCord plays its.
         hints.insert("desktop-entry", zbus::zvariant::Value::from("rustcord"));
         hints.insert("suppress-sound", zbus::zvariant::Value::from(true));
+        // A click runs the default action, which opens the conversation.
+        let open = crate::i18n::tr("Open");
+        let actions: &[&str] = if at.is_some() { &["default", open] } else { &[] };
         // Notify(app_name, replaces_id, app_icon, summary, body, actions,
         // hints, expire_timeout), the daemon's default timeout.
-        let args = ("RustCord", 0u32, "", title, text, Vec::<&str>::new(), hints, -1i32);
-        connection
+        let args = ("RustCord", 0u32, "", title, text, actions, hints, -1i32);
+        let reply = connection
             .call_method(
                 Some("org.freedesktop.Notifications"),
                 "/org/freedesktop/Notifications",
@@ -326,6 +388,75 @@ mod linux {
                 &args,
             )
             .await?;
+        let Some(at) = at else {
+            return Ok(());
+        };
+        let id: u32 = reply.body().deserialize()?;
+        if let Ok(mut shown) = shown().lock() {
+            shown.insert(id, at);
+        }
+        listen();
+        Ok(())
+    }
+
+    /// Wait for a click on one of RustCord's notifications, in the background.
+    fn listen() {
+        let Some(ctx) = CTX.get() else {
+            return;
+        };
+        if LISTENING.set(()).is_err() {
+            return;
+        }
+        let Some(runtime) = RUNTIME.get() else {
+            return;
+        };
+        let ctx = ctx.clone();
+        runtime.spawn(async move {
+            if let Err(e) = watch_clicks(&ctx).await {
+                log::warn!("notification clicks: {e}");
+            }
+        });
+    }
+
+    /// The daemon's signals: a click opens what the notification was about,
+    /// and closed notifications are forgotten.
+    async fn watch_clicks(ctx: &eframe::egui::Context) -> zbus::Result<()> {
+        use zbus::export::ordered_stream::OrderedStreamExt;
+        let connection = zbus::Connection::session().await?;
+        let rule = zbus::MatchRule::builder()
+            .msg_type(zbus::message::Type::Signal)
+            .interface("org.freedesktop.Notifications")?
+            .build();
+        let mut signals = zbus::MessageStream::for_match_rule(rule, &connection, None).await?;
+        while let Some(message) = signals.next().await {
+            let message = message?;
+            let header = message.header();
+            let Some(member) = header.member() else {
+                continue;
+            };
+            match member.as_str() {
+                "ActionInvoked" => {
+                    let Ok((id, action)) = message.body().deserialize::<(u32, String)>() else {
+                        continue;
+                    };
+                    let at = shown().lock().ok().and_then(|mut shown| shown.remove(&id));
+                    if let Some(at) = at.filter(|_| action == "default") {
+                        if let Ok(mut clicks) = clicks().lock() {
+                            clicks.push_back(TrayAction::NotificationAt(at.0, at.1));
+                        }
+                        ctx.request_repaint();
+                    }
+                }
+                "NotificationClosed" => {
+                    if let Ok((id, _reason)) = message.body().deserialize::<(u32, u32)>() {
+                        if let Ok(mut shown) = shown().lock() {
+                            shown.remove(&id);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
         Ok(())
     }
 }

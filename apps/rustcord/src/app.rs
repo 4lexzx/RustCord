@@ -1431,12 +1431,17 @@ impl RustCord {
         }
     }
 
-    /// What was picked on the tray icon.
+    /// What was picked on the tray icon, or on a notification.
     fn tray_actions(&mut self, ctx: &egui::Context) {
-        let picks: Vec<crate::tray::TrayAction> = match &self.tray {
+        let mut picks: Vec<crate::tray::TrayAction> = match &self.tray {
             Some(rx) => rx.try_iter().collect(),
-            None => return,
+            None => Vec::new(),
         };
+        // A click on a notification reaches the app even without a tray icon.
+        picks.extend(crate::tray::take_notification_clicks());
+        if picks.is_empty() {
+            return;
+        }
         use crate::tray::TrayAction;
         for pick in picks {
             match pick {
@@ -1468,6 +1473,15 @@ impl RustCord {
                 TrayAction::Notification => {
                     self.show_window(ctx);
                     if let Some((guild, channel)) = self.notified.take().filter(|(_, c)| self.store.channels.contains_key(c)) {
+                        self.settings_open = false;
+                        self.select_guild(guild);
+                        self.select_channel(Some(channel));
+                    }
+                }
+                #[cfg(target_os = "linux")]
+                TrayAction::NotificationAt(guild, channel) => {
+                    self.show_window(ctx);
+                    if self.store.channels.contains_key(&channel) {
                         self.settings_open = false;
                         self.select_guild(guild);
                         self.select_channel(Some(channel));
@@ -4639,7 +4653,7 @@ impl RustCord {
         let body = self.readable_mentions(guild, channel, text);
         let body = if body.trim().is_empty() { crate::i18n::tr("Sent an attachment").to_string() } else { body };
         self.notified = Some((guild, channel));
-        crate::tray::notify(&title, &body);
+        crate::tray::notify_message(guild, channel, &title, &body);
         // Discord flashes the taskbar button along with the notification
         // ("Enable Taskbar Flashing"); not while RustCord is the window in use.
         if self.prefs.taskbar_flashing && !self.ctx.input(|i| i.focused) {
