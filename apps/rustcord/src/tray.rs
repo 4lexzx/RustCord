@@ -45,7 +45,7 @@ pub enum TrayAction {
 #[cfg(windows)]
 pub use win::{ask_other_to_show, ask_others_to_quit, cloak, flash_taskbar, from_tray, has_taskbar_button, is_foreground, notify, others_running, remove, round_corners, set_badge, set_quitting, set_tray_state, taskbar_restarted, set_window_icons, start, start_minimized, system_animations, system_high_contrast, system_light_theme, take_keyboard_focus, to_tray};
 #[cfg(target_os = "linux")]
-pub use linux::{remove, start};
+pub use linux::{notify, remove, set_notify_runtime, start};
 
 #[cfg(not(any(windows, target_os = "linux")))]
 pub fn start(_: eframe::egui::Context) -> Option<Receiver<TrayAction>> {
@@ -73,7 +73,10 @@ pub fn take_keyboard_focus(_: isize) {}
 pub fn set_quitting() {}
 #[cfg(not(windows))]
 pub fn set_window_icons(_: isize) {}
-#[cfg(not(windows))]
+/// A desktop notification, silent: RustCord plays its own sound. Windows has
+/// one from the tray icon, Linux on the session bus; elsewhere the Dock badge
+/// is all there is.
+#[cfg(not(any(windows, target_os = "linux")))]
 pub fn notify(_: &str, _: &str) {}
 #[cfg(not(windows))]
 pub fn flash_taskbar(_: isize) {}
@@ -277,6 +280,53 @@ mod linux {
         if let Some(handle) = TRAY.get().and_then(|t| t.lock().ok()).and_then(|mut slot| slot.take()) {
             let _ = handle.shutdown();
         }
+    }
+
+    /// The runtime notifications are sent on: the network thread's, so a
+    /// notification costs no thread or runtime of its own.
+    static RUNTIME: OnceLock<tokio::runtime::Handle> = OnceLock::new();
+
+    /// Keep the runtime [`notify`] sends on (the network thread's).
+    pub fn set_notify_runtime(handle: tokio::runtime::Handle) {
+        let _ = RUNTIME.set(handle);
+    }
+
+    /// A desktop notification on the session bus
+    /// (`org.freedesktop.Notifications`), silent like the Windows one
+    /// (RustCord plays its own sound).
+    pub fn notify(title: &str, text: &str) {
+        let Some(runtime) = RUNTIME.get() else {
+            return;
+        };
+        let title = title.to_string();
+        let text = text.to_string();
+        runtime.spawn(async move {
+            if let Err(e) = send(&title, &text).await {
+                log::warn!("notification: {e}");
+            }
+        });
+    }
+
+    async fn send(title: &str, text: &str) -> zbus::Result<()> {
+        let connection = zbus::Connection::session().await?;
+        let mut hints = std::collections::HashMap::new();
+        // The app's own icon in the notification, and no sound of its own:
+        // RustCord plays its.
+        hints.insert("desktop-entry", zbus::zvariant::Value::from("rustcord"));
+        hints.insert("suppress-sound", zbus::zvariant::Value::from(true));
+        // Notify(app_name, replaces_id, app_icon, summary, body, actions,
+        // hints, expire_timeout), the daemon's default timeout.
+        let args = ("RustCord", 0u32, "", title, text, Vec::<&str>::new(), hints, -1i32);
+        connection
+            .call_method(
+                Some("org.freedesktop.Notifications"),
+                "/org/freedesktop/Notifications",
+                Some("org.freedesktop.Notifications"),
+                "Notify",
+                &args,
+            )
+            .await?;
+        Ok(())
     }
 }
 

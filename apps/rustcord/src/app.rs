@@ -636,7 +636,7 @@ pub struct RustCord {
     anything_unread: bool,
     /// What the tray icon and its menu show.
     tray_state: crate::tray::TrayState,
-    /// Where the last Windows notification came from (clicking it goes there).
+    /// Where the last desktop notification came from (clicking it goes there).
     pub(crate) notified: Option<(Option<Id>, Id)>,
     /// Windows' light / dark mode, looked at every few seconds while followed.
     device_theme_at: Option<Instant>,
@@ -4616,7 +4616,7 @@ impl RustCord {
         self.sensitive_masks.set(None);
     }
 
-    /// A DM or a mention arrived: the Windows notification and the sound
+    /// A DM or a mention arrived: the desktop notification and the sound
     /// (Settings → Notifications), unless you're looking at that channel.
     fn message_alert(&mut self, guild: Option<Id>, channel: Id, author: Id, who: &str, text: &str) {
         let muted = self.store.channel_muted(channel) || guild.is_some_and(|g| self.store.guild_muted(g));
