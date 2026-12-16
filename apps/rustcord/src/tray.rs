@@ -319,8 +319,8 @@ mod linux {
     static CTX: OnceLock<eframe::egui::Context> = OnceLock::new();
 
     /// Where each notification on screen came from, by the daemon's id, so a
-    /// click opens the conversation it was about.
-    static SHOWN: OnceLock<Mutex<HashMap<u32, (Option<Id>, Id)>>> = OnceLock::new();
+    /// click opens the conversation it was about (none: just the app).
+    static SHOWN: OnceLock<Mutex<HashMap<u32, Option<(Option<Id>, Id)>>>> = OnceLock::new();
 
     /// Clicks waiting for the app to open them.
     static CLICKS: OnceLock<Mutex<VecDeque<TrayAction>>> = OnceLock::new();
@@ -328,7 +328,7 @@ mod linux {
     /// The click listener runs once, with the first notification.
     static LISTENING: OnceLock<()> = OnceLock::new();
 
-    fn shown() -> &'static Mutex<HashMap<u32, (Option<Id>, Id)>> {
+    fn shown() -> &'static Mutex<HashMap<u32, Option<(Option<Id>, Id)>>> {
         SHOWN.get_or_init(Default::default)
     }
 
@@ -375,7 +375,7 @@ mod linux {
         hints.insert("suppress-sound", zbus::zvariant::Value::from(true));
         // A click runs the default action, which opens the conversation.
         let open = crate::i18n::tr("Open");
-        let actions: &[&str] = if at.is_some() { &["default", open] } else { &[] };
+        let actions: &[&str] = &["default", open];
         // Notify(app_name, replaces_id, app_icon, summary, body, actions,
         // hints, expire_timeout), the daemon's default timeout.
         let args = ("RustCord", 0u32, "", title, text, actions, hints, -1i32);
@@ -388,10 +388,8 @@ mod linux {
                 &args,
             )
             .await?;
-        let Some(at) = at else {
-            return Ok(());
-        };
         let id: u32 = reply.body().deserialize()?;
+        log::info!("notification: {id} shown ({at:?})");
         if let Ok(mut shown) = shown().lock() {
             shown.insert(id, at);
         }
@@ -439,13 +437,21 @@ mod linux {
                     let Ok((id, action)) = message.body().deserialize::<(u32, String)>() else {
                         continue;
                     };
-                    let at = shown().lock().ok().and_then(|mut shown| shown.remove(&id));
-                    if let Some(at) = at.filter(|_| action == "default") {
-                        if let Ok(mut clicks) = clicks().lock() {
-                            clicks.push_back(TrayAction::NotificationAt(at.0, at.1));
-                        }
-                        ctx.request_repaint();
+                    log::info!("notification: {id} clicked ({action})");
+                    if action != "default" {
+                        continue;
                     }
+                    let Some(at) = shown().lock().ok().and_then(|mut shown| shown.remove(&id)) else {
+                        continue;
+                    };
+                    let pick = match at {
+                        Some((guild, channel)) => TrayAction::NotificationAt(guild, channel),
+                        None => TrayAction::Open,
+                    };
+                    if let Ok(mut clicks) = clicks().lock() {
+                        clicks.push_back(pick);
+                    }
+                    ctx.request_repaint();
                 }
                 "NotificationClosed" => {
                     if let Ok((id, _reason)) = message.body().deserialize::<(u32, u32)>() {
