@@ -639,7 +639,7 @@ fn ready() -> Value {
             {
                 "id": G_RUST.to_string(), "name": "Rust Lounge", "icon": null, "owner_id": ME.to_string(),
                 "roles": roles_json(G_RUST),
-                "voice_states": [{ "user_id": CLIPPY.to_string(), "channel_id": C_HANGOUT.to_string() }],
+                "voice_states": hangout_voice(),
                 "channels": [
                     chan(C_RUST_TEXT, 4, "Text Channels", None, 0),
                     chan(C_GENERAL, 0, "general", Some(C_RUST_TEXT), 0),
@@ -965,6 +965,17 @@ const FILLER: &[(u64, &str)] = &[
     (CORRO, "cargo build --release and go make a coffee"),
     (CLIPPY, "have you considered adding more lifetimes"),
 ];
+
+/// Who's in Hangout: Clippy, and with RUSTCORD_DEV_CALL (a pretend call, for
+/// looking at a fuller one) Ferris (muted), Corro (deafened) and the bot too.
+fn hangout_voice() -> Value {
+    let state = |id: u64, mute: bool, deaf: bool| json!({ "user_id": id.to_string(), "channel_id": C_HANGOUT.to_string(), "self_mute": mute, "self_deaf": deaf });
+    let mut people = vec![state(CLIPPY, false, false)];
+    if crate::diagnostics::dev_var_os("RUSTCORD_DEV_CALL").is_some() {
+        people.extend([state(FERRIS, true, false), state(CORRO, true, true), state(BOT, false, false)]);
+    }
+    Value::Array(people)
+}
 
 const MESSAGE_GAP_MS: u64 = 170_000;
 const PAGE: u64 = 50;
@@ -1360,6 +1371,8 @@ pub async fn run(mut rx: UnboundedReceiver<Command>, em: Emitter) {
                 em.emit(Event::DmOpened(json!({ "id": id.to_string(), "type": 1, "recipients": [crate::demo::user(user.0)] })));
             }
             Command::FetchTheme(url) => spawn_theme_fetch(client.clone(), url, em.clone()),
+            Command::FetchThemeImports { quick, generation, css } => crate::backend::spawn_theme_imports(client.clone(), quick, generation, css, em.clone()),
+            Command::FetchWallpaper(url) => crate::backend::spawn_wallpaper_fetch(client.clone(), url, em.clone()),
             Command::FetchTextPreview(url) => {
                 // The demo's text attachments: a Rust file and some Markdown.
                 let text = if url.ends_with(".md") { DEMO_NOTES } else { DEMO_SOURCE };

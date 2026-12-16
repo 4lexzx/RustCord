@@ -235,8 +235,8 @@ impl RustCord {
                         None => crate::i18n::tr(if ready { updates::READY } else { updates::DOWNLOADING }).to_string(),
                     };
                     let clicked = ready && b.on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand).clicked();
-                    if clicked && out.is_some() {
-                        ctx.open_url(egui::OpenUrl::new_tab(crate::updater::LATEST_PAGE));
+                    if let Some(version) = out.as_deref().filter(|_| clicked) {
+                        ctx.open_url(egui::OpenUrl::new_tab(crate::updater::release_page(version)));
                     } else {
                         update = clicked;
                     }
@@ -653,7 +653,7 @@ impl RustCord {
                     ui.painter().vline(r.left() + 0.5, r.y_range(), Stroke::new(1.0_f32, t.border_subtle));
                     self.mod_view_ui(ui);
                 });
-        } else if let Some(ch) = group.filter(|_| self.show_group_members) {
+        } else if let Some(ch) = group.filter(|_| self.prefs.show_group_members) {
             SidePanel::right("group_members")
                 .exact_width(MEMBERS)
                 .resizable(false)
@@ -668,7 +668,7 @@ impl RustCord {
                     })
                 });
         } else if in_guild_text && self.current_channel.is_some_and(|ch| {
-            if self.is_thread(ch) { self.thread_roster_open(ch) } else { self.show_members }
+            if self.is_thread(ch) { self.thread_roster_open(ch) } else { self.prefs.show_members }
         }) {
             SidePanel::right("member_list")
                 .exact_width(MEMBERS)
@@ -688,7 +688,7 @@ impl RustCord {
                         }
                     })
                 });
-        } else if let Some(user) = self.dm_recipient().filter(|_| self.show_dm_profile && dm_profile_fits(&ctx)) {
+        } else if let Some(user) = self.dm_recipient().filter(|_| self.prefs.show_dm_profile && dm_profile_fits(&ctx)) {
             // Discord's 320 px aside over the chat's own background, the
             // profile card floating inside it.
             SidePanel::right("dm_profile")
@@ -1079,6 +1079,20 @@ pub fn paint_theme_surface(ctx: &egui::Context, painter: &egui::Painter, rect: R
         }
         None => false,
     }
+}
+
+/// A theme's wallpaper behind everything, covering the window as CSS's
+/// `background-size: cover` does (centred, cut to the window's shape).
+pub fn paint_wallpaper(ctx: &egui::Context, picture: &egui::TextureHandle) {
+    let screen = ctx.screen_rect();
+    let size = picture.size_vec2();
+    if size.x < 1.0 || size.y < 1.0 || screen.width() < 1.0 || screen.height() < 1.0 {
+        return;
+    }
+    let scale = (screen.width() / size.x).max(screen.height() / size.y);
+    let shown = vec2(screen.width() / (size.x * scale), screen.height() / (size.y * scale));
+    let uv = Rect::from_center_size(pos2(0.5, 0.5), shown);
+    ctx.layer_painter(egui::LayerId::background()).image(picture.id(), screen, uv, Color32::WHITE);
 }
 
 /// [`paint_theme_surface`]'s shapes (for a slot reserved under a frame).
