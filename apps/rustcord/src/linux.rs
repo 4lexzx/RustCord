@@ -264,8 +264,8 @@ fn wait_for_request(listener: &UnixListener, uid: u32) -> bool {
         let mut word = [0; QUIT.len()];
         if stream.read_exact(&mut word).is_ok() {
             if word[..] == *QUIT { return true; }
-            if word[..] == *SHOW && crate::app::single_instance() {
-                if stream.write_all(b"ok").is_ok() { return false; }
+            if word[..] == *SHOW && crate::app::single_instance() && stream.write_all(b"ok").is_ok() {
+                return false;
             }
         }
     }
