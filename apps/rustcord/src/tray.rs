@@ -398,7 +398,6 @@ mod linux {
             )
             .await?;
         let id: u32 = reply.body().deserialize()?;
-        log::info!("notification: {id} shown ({at:?})");
         if let Ok(mut shown) = shown().lock() {
             shown.insert(id, at);
         }
@@ -446,7 +445,6 @@ mod linux {
                     let Ok((id, action)) = message.body().deserialize::<(u32, String)>() else {
                         continue;
                     };
-                    log::info!("notification: {id} clicked ({action})");
                     if action != "default" {
                         continue;
                     }
