@@ -315,6 +315,15 @@ mod linux {
         let _ = RUNTIME.set(handle);
     }
 
+    /// The session bus connection notifications are sent on and their clicks
+    /// heard on. It stays open for the app's whole life: Plasma forgets a
+    /// notification's default action once the connection that sent it is gone.
+    static CONNECTION: tokio::sync::OnceCell<zbus::Connection> = tokio::sync::OnceCell::const_new();
+
+    async fn connection() -> zbus::Result<zbus::Connection> {
+        CONNECTION.get_or_try_init(|| async { zbus::Connection::session().await }).await.cloned()
+    }
+
     /// The UI, woken when a notification is clicked.
     static CTX: OnceLock<eframe::egui::Context> = OnceLock::new();
 
@@ -367,7 +376,7 @@ mod linux {
     }
 
     async fn post(title: &str, text: &str, at: Option<(Option<Id>, Id)>) -> zbus::Result<()> {
-        let connection = zbus::Connection::session().await?;
+        let connection = connection().await?;
         let mut hints = std::collections::HashMap::new();
         // The app's own icon in the notification, and no sound of its own:
         // RustCord plays its.
@@ -420,7 +429,7 @@ mod linux {
     /// and closed notifications are forgotten.
     async fn watch_clicks(ctx: &eframe::egui::Context) -> zbus::Result<()> {
         use zbus::export::ordered_stream::OrderedStreamExt;
-        let connection = zbus::Connection::session().await?;
+        let connection = connection().await?;
         let rule = zbus::MatchRule::builder()
             .msg_type(zbus::message::Type::Signal)
             .interface("org.freedesktop.Notifications")?
