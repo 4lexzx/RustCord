@@ -1,18 +1,23 @@
 //! Translating messages on this PC, for the Translate plugin (Vencord's,
 //! without its translation services). Firefox Translations' models
 //! (Bergamot/Marian, MPL-2.0) run here through fxtranslate, so a message's
-//! text never leaves the PC. The only thing fetched is a language's model,
-//! once, from the list built into RustCord (`assets/translate/models.tsv`),
-//! and a file is used only if its SHA-256 matches that list.
+//! text never leaves the PC. The only things fetched are a language's
+//! model, once, from the list built into RustCord
+//! (`assets/translate/models.tsv`), and Firefox's language identification
+//! model (0.9 MB, see [`langid`]); a file is used only if its SHA-256
+//! matches the one RustCord has.
 //!
 //! One worker thread, started by the first translation, holds at most two
-//! models (a pivot through English needs both), memory-mapped, and lets
-//! them go after two idle minutes: the ~40 MB they take is only in use
-//! while you translate.
+//! models (a pivot through English needs both), memory-mapped, and the
+//! language identification model, and lets them go after two idle
+//! minutes: the ~40 MB they take is only in use while you translate.
 
-use discord::model::Id;
+mod langid;
+
+use discord::model::{Id, Message};
 use eframe::egui;
 use fxtranslate::engine::Engine;
+use langid::LangId;
 use rencord::plugins::translate::LANGUAGES;
 use std::collections::HashMap;
 use std::io::{Read, Write};
@@ -24,9 +29,35 @@ use std::time::Duration;
 /// packed and unpacked size, unpacked SHA-256 (made by `update_models.py`).
 const MODELS: &str = include_str!("../assets/translate/models.tsv");
 
-/// Where the model files come from (their attachment name follows): the
-/// Firefox Translations models' own home.
-const MODEL_HOST: &str = "https://firefox-settings-attachments.cdn.mozilla.net/main-workspace/translations-models-v2/";
+/// Where the model files come from (their collection and attachment name
+/// follow): the Firefox Translations models' own home.
+const ATTACHMENTS: &str = "https://firefox-settings-attachments.cdn.mozilla.net/main-workspace/";
+
+/// Firefox's language identification model (Remote Settings collection
+/// `translations-identification-models`): fastText's `lid.176.ftz`.
+const IDENTIFIER: ModelFile = ModelFile {
+    collection: "translations-identification-models",
+    kind: "lid",
+    name: "lid.176.ftz",
+    attachment: "fc2a4381-bc9e-47ad-8cff-a31163538e27.ftz",
+    size: 938_013,
+    unpacked: 938_013,
+    sha256: "8f3472cfe8738a7b6099e8e999c3cbfae0dcd15696aac7d7738a8039db603e83",
+};
+
+/// Below this, the language identification model is guessing (as it does
+/// on short messages).
+const SURE: f32 = 0.9;
+
+/// How many of the author's other messages help tell an unsure message's
+/// language.
+const CONTEXT_MESSAGES: usize = 5;
+
+/// How far those messages can tip it: a language's chance is multiplied by
+/// its chance in them plus this, so by at most about 20 times. That settles
+/// a close call ("du dummes kind", French or German?) without outvoting a
+/// clear one (a Spanish "hola amigo" from someone who writes English).
+const CONTEXT_FLOOR: f32 = 0.05;
 
 /// How long loaded models stay after the last translation.
 const IDLE: Duration = Duration::from_secs(120);
@@ -47,6 +78,8 @@ pub enum State {
 struct Job {
     msg: Id,
     text: String,
+    /// The author's messages around it (see [`context`]).
+    context: String,
     from: Option<&'static str>,
     to: &'static str,
 }
@@ -75,17 +108,19 @@ impl Default for Translator {
 }
 
 impl Translator {
-    /// Translate `text` (message `msg`'s) from `from` (detected if `None`)
-    /// into `to` (RustCord's language if `None`), to show in the text's
-    /// place or, with `below`, under it. On a message showing its
-    /// translation, it goes back to the original instead.
-    pub fn translate(&mut self, ctx: &egui::Context, msg: Id, text: &str, from: Option<&str>, to: Option<&str>, below: bool) {
+    /// Translate `text` (message `msg`'s) from `from` (detected if `None`,
+    /// helped by `context`, see [`context`]) into `to` (RustCord's language
+    /// if `None`), to show in the text's place or, with `below`, under it.
+    /// On a message showing its translation, it goes back to the original
+    /// instead.
+    #[allow(clippy::too_many_arguments)]
+    pub fn translate(&mut self, ctx: &egui::Context, msg: Id, text: &str, context: String, from: Option<&str>, to: Option<&str>, below: bool) {
         if self.get(msg, text).is_some_and(|(state, _)| matches!(state, State::Done { .. } | State::Same(_))) {
             self.shown.remove(&msg);
             return;
         }
         let to = to.and_then(tag).unwrap_or_else(interface_language);
-        let job = Job { msg, text: text.to_string(), from: from.and_then(tag), to };
+        let job = Job { msg, text: text.to_string(), context, from: from.and_then(tag), to };
         let jobs = self.jobs.get_or_insert_with(|| spawn(self.sender.clone(), ctx.clone()));
         let state = if jobs.send(job).is_ok() {
             State::Working
@@ -140,16 +175,27 @@ struct Loaded {
     engine: Engine,
 }
 
+/// The network, made by the first download.
+type Net = Option<(tokio::runtime::Runtime, reqwest::Client)>;
+
+/// What the worker holds while it's busy.
+#[derive(Default)]
+struct Held {
+    models: Vec<Loaded>,
+    /// The language identification model; `Some(None)` when it couldn't be
+    /// had (whatlang guesses instead until the worker next goes idle).
+    identifier: Option<Option<LangId>>,
+    net: Net,
+}
+
 fn work(inbox: &Receiver<Job>, updates: &Sender<(Id, State)>, ctx: &egui::Context) {
-    let mut loaded: Vec<Loaded> = Vec::new();
-    let mut net: Option<(tokio::runtime::Runtime, reqwest::Client)> = None;
+    let mut held = Held::default();
     loop {
         let job = match inbox.recv_timeout(IDLE) {
             Ok(job) => job,
             Err(RecvTimeoutError::Timeout) => {
                 // Idle: the models and the network go, and RAM goes back.
-                loaded.clear();
-                net = None;
+                held = Held::default();
                 crate::diagnostics::release_this_threads_memory();
                 match inbox.recv() {
                     Ok(job) => job,
@@ -162,18 +208,21 @@ fn work(inbox: &Receiver<Job>, updates: &Sender<(Id, State)>, ctx: &egui::Contex
             let _ = updates.send((job.msg, state));
             ctx.request_repaint();
         };
-        let state = translate(&job, &mut loaded, &mut net, &send).unwrap_or_else(State::Failed);
+        let state = translate(&job, &mut held, &send).unwrap_or_else(State::Failed);
         send(state);
     }
 }
 
-fn translate(job: &Job, loaded: &mut Vec<Loaded>, net: &mut Option<(tokio::runtime::Runtime, reqwest::Client)>, send: &dyn Fn(State)) -> Result<State, String> {
+fn translate(job: &Job, held: &mut Held, send: &dyn Fn(State)) -> Result<State, String> {
     let pieces = pieces(&job.text);
     if !pieces.iter().any(|p| p.translate) {
         return Err(crate::i18n::tr("There's nothing to translate in this message").to_string());
     }
-    let prose: String = pieces.iter().filter(|p| p.translate).map(|p| p.text).collect::<Vec<_>>().join(" ");
-    let Some(from) = job.from.or_else(|| detect(&prose)) else {
+    let from = match job.from {
+        Some(from) => Some(from),
+        None => detect(identifier(held), &prose(&pieces), &job.context),
+    };
+    let Some(from) = from else {
         return Err(crate::i18n::tr("Couldn't tell which language this is in").to_string());
     };
     if from == job.to {
@@ -186,9 +235,10 @@ fn translate(job: &Job, loaded: &mut Vec<Loaded>, net: &mut Option<(tokio::runti
             return Err(crate::i18n::trf("There's no model for {language}", &[("language", &crate::i18n::tr(name(language)))]));
         }
     }
+    let loaded = &mut held.models;
     for &pair in &legs {
         if !loaded.iter().any(|l| l.pair == pair) {
-            let dir = fetch(pair, net, send)?;
+            let dir = fetch(pair, &mut held.net, send)?;
             let engine = load(&dir, pair)?;
             // Two at most: a pivot's legs.
             if loaded.len() >= 2 {
@@ -216,6 +266,25 @@ fn translate(job: &Job, loaded: &mut Vec<Loaded>, net: &mut Option<(tokio::runti
         out.push_str(trail);
     }
     Ok(State::Done { text: out, from })
+}
+
+/// The runs to translate, as one line (what tells the language).
+fn prose(pieces: &[Piece]) -> String {
+    pieces.iter().filter(|p| p.translate).map(|p| p.text.trim()).collect::<Vec<_>>().join(" ")
+}
+
+/// What helps tell message `msg`'s language when it alone can't (a short
+/// one): the words of its author's nearest other messages in `list` (a
+/// channel's, oldest first), those before it first, as people mostly
+/// write on in the language they were writing in.
+pub fn context(list: &[Message], msg: Id) -> String {
+    let Some(at) = list.iter().position(|m| m.id == msg) else { return String::new() };
+    let author = list[at].author.id;
+    let nearest = list[..at].iter().rev().chain(&list[at + 1..]);
+    // (Each message on its own: one's open code block doesn't take in the
+    // next.)
+    let words = nearest.filter(|m| m.author.id == author).map(|m| prose(&pieces(&m.content))).filter(|w| !w.is_empty());
+    words.take(CONTEXT_MESSAGES).collect::<Vec<_>>().join(" ")
 }
 
 /// A run of a message's text: to translate, or to keep as it is (code,
@@ -326,8 +395,70 @@ fn is_emoji(c: char) -> bool {
     matches!(c as u32, 0x1F000..=0x1FAFF | 0x2600..=0x27BF | 0x2B00..=0x2BFF | 0x2300..=0x23FF | 0xFE0F | 0x200D | 0x20E3 | 0xE0020..=0xE007F)
 }
 
-/// The language `text` is in, of those there are models for.
-fn detect(text: &str) -> Option<&'static str> {
+/// The language `text` is in, of those there are models for: as Firefox
+/// tells it when its model is here (`model`), else whatlang's guess. An
+/// unsure answer is weighed with what `context` (the author's other
+/// messages) is in (see [`CONTEXT_FLOOR`]).
+fn detect(model: Option<&LangId>, text: &str, context: &str) -> Option<&'static str> {
+    let Some(model) = model else { return guess(text) };
+    let mut p = model.probabilities(text)?;
+    if p.iter().copied().fold(0.0, f32::max) < SURE && !context.is_empty() {
+        if let Some(around) = model.probabilities(context) {
+            p.iter_mut().zip(around).for_each(|(p, q)| *p *= q + CONTEXT_FLOOR);
+        }
+    }
+    let best = (0..p.len()).max_by(|&a, &b| p[a].total_cmp(&p[b]))?;
+    model_language(model.label(best), text)
+}
+
+/// A language identification label as the models spell it (None for a
+/// language there's no model for).
+fn model_language(label: &str, text: &str) -> Option<&'static str> {
+    match label {
+        "zh" | "yue" | "wuu" => Some(chinese_script(text)),
+        "no" => Some("nb"),
+        // German dialects (Alemannic, Bavarian): the German model reads them.
+        "als" | "bar" => Some("de"),
+        label => tag(label),
+    }
+}
+
+/// The language identification model, fetched the first time it's needed
+/// (0.9 MB); None when it can't be had.
+fn identifier(held: &mut Held) -> Option<&LangId> {
+    let Held { identifier, net, .. } = held;
+    identifier
+        .get_or_insert_with(|| {
+            load_identifier(net)
+                .inspect_err(|e| log::warn!("translate: no language identification model ({e}), guessing with whatlang"))
+                .ok()
+        })
+        .as_ref()
+}
+
+fn load_identifier(net: &mut Net) -> Result<LangId, String> {
+    use sha2::Digest;
+    let dir = models_dir()?;
+    let path = dir.join(IDENTIFIER.name);
+    // Checked whole each time it's loaded (it's small): a damaged or
+    // changed copy is downloaded again, and checked as it comes.
+    let matches = |bytes: &[u8]| sha2::Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect::<String>() == IDENTIFIER.sha256;
+    let bytes = match std::fs::read(&path) {
+        Ok(bytes) if matches(&bytes) => bytes,
+        _ => {
+            std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+            log::info!("translate: downloading the language identification model ({} KB)", IDENTIFIER.size / 1024);
+            let (runtime, client) = network(net)?;
+            runtime.block_on(download(client, &dir, &IDENTIFIER, &mut |_| {}))?;
+            std::fs::read(&path).map_err(|e| e.to_string())?
+        }
+    };
+    LangId::read(&bytes)
+}
+
+/// whatlang's guess at the language `text` is in, of those there are
+/// models for (it often mistakes short messages).
+fn guess(text: &str) -> Option<&'static str> {
     use whatlang::Lang;
     // whatlang's languages with models (Basque, Bosnian, Galician,
     // Icelandic, Malay, Albanian and Uyghur it doesn't know).
@@ -384,6 +515,8 @@ fn interface_language() -> &'static str {
 /// A model file, as the built-in list has it.
 #[derive(Clone, Copy, Debug)]
 struct ModelFile {
+    /// The Remote Settings collection it's in.
+    collection: &'static str,
     kind: &'static str,
     name: &'static str,
     attachment: &'static str,
@@ -401,7 +534,7 @@ fn files(from: &str, to: &str) -> Vec<ModelFile> {
             let f: Vec<&'static str> = line.split('\t').collect();
             let [src, trg, kind, name, attachment, size, unpacked, sha256] = f[..] else { return None };
             (src == from && trg == to).then_some(())?;
-            Some(ModelFile { kind, name, attachment, size: size.parse().ok()?, unpacked: unpacked.parse().ok()?, sha256 })
+            Some(ModelFile { collection: "translations-models-v2", kind, name, attachment, size: size.parse().ok()?, unpacked: unpacked.parse().ok()?, sha256 })
         })
         .collect()
 }
@@ -411,7 +544,7 @@ fn models_dir() -> Result<PathBuf, String> {
 }
 
 /// The folder with `pair`'s model, downloading what isn't there yet.
-fn fetch(pair: (&'static str, &'static str), net: &mut Option<(tokio::runtime::Runtime, reqwest::Client)>, send: &dyn Fn(State)) -> Result<PathBuf, String> {
+fn fetch(pair: (&'static str, &'static str), net: &mut Net, send: &dyn Fn(State)) -> Result<PathBuf, String> {
     let dir = models_dir()?.join(format!("{}-{}", pair.0, pair.1));
     let files = files(pair.0, pair.1);
     // (A file is only ever there whole and checked: see `download`.)
@@ -424,12 +557,7 @@ fn fetch(pair: (&'static str, &'static str), net: &mut Option<(tokio::runtime::R
     let language = if pair.1 == "en" { pair.0 } else { pair.1 };
     let total: u64 = missing.iter().map(|f| f.size).sum();
     log::info!("translate: downloading the {}-{} model ({} files, {} KB)", pair.0, pair.1, missing.len(), total / 1024);
-    if net.is_none() {
-        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(couldnt)?;
-        let client = reqwest::Client::builder().timeout(Duration::from_secs(10 * 60)).user_agent("RustCord").build().map_err(|e| e.to_string())?;
-        *net = Some((runtime, client));
-    }
-    let (runtime, client) = net.as_ref().expect("made above");
+    let (runtime, client) = network(net)?;
     let mut done = 0;
     for file in &missing {
         runtime.block_on(download(client, &dir, file, &mut |got| send(State::Downloading { language, done: done + got, total })))?;
@@ -438,16 +566,26 @@ fn fetch(pair: (&'static str, &'static str), net: &mut Option<(tokio::runtime::R
     Ok(dir)
 }
 
-/// Download one model file, unpack it, and keep it only if it is the file
-/// the built-in list names (size and SHA-256).
+/// The worker's network, made the first time it's needed.
+fn network(net: &mut Net) -> Result<&(tokio::runtime::Runtime, reqwest::Client), String> {
+    if net.is_none() {
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string())?;
+        let client = reqwest::Client::builder().timeout(Duration::from_secs(10 * 60)).user_agent("RustCord").build().map_err(|e| e.to_string())?;
+        *net = Some((runtime, client));
+    }
+    Ok(net.as_ref().expect("made above"))
+}
+
+/// Download one model file, unpack it (zstd, when its attachment is), and
+/// keep it only if it is the file RustCord names (size and SHA-256).
 async fn download(client: &reqwest::Client, dir: &Path, file: &ModelFile, progress: &mut dyn FnMut(u64)) -> Result<(), String> {
     use sha2::Digest;
     let failed = |e: &dyn std::fmt::Display| crate::i18n::trf("Couldn't download the language ({e})", &[("e", e)]);
     let couldnt = |e: std::io::Error| crate::i18n::trf("Couldn't save the language ({e})", &[("e", &e)]);
-    let packed = dir.join(format!("{}.zst.part", file.name));
+    let packed = dir.join(format!("{}.download.part", file.name));
     let unpacked = dir.join(format!("{}.part", file.name));
     let result = async {
-        let mut response = client.get(format!("{MODEL_HOST}{}", file.attachment)).send().await.and_then(|r| r.error_for_status()).map_err(|e| failed(&e))?;
+        let mut response = client.get(format!("{ATTACHMENTS}{}/{}", file.collection, file.attachment)).send().await.and_then(|r| r.error_for_status()).map_err(|e| failed(&e))?;
         let mut out = std::fs::File::create(&packed).map_err(couldnt)?;
         let mut got = 0u64;
         let mut shown = 0u64;
@@ -469,7 +607,8 @@ async fn download(client: &reqwest::Client, dir: &Path, file: &ModelFile, progre
             return Err(failed(&"cut short"));
         }
         // Unpacked and checked as it's written; at most the listed size.
-        let mut input = zstd::stream::read::Decoder::new(std::fs::File::open(&packed).map_err(couldnt)?).map_err(couldnt)?;
+        let downloaded = std::fs::File::open(&packed).map_err(couldnt)?;
+        let mut input: Box<dyn Read> = if file.attachment.ends_with(".zst") { Box::new(zstd::stream::read::Decoder::new(downloaded).map_err(couldnt)?) } else { Box::new(downloaded) };
         let mut out = std::fs::File::create(&unpacked).map_err(couldnt)?;
         let mut hash = sha2::Sha256::new();
         let mut written = 0u64;
@@ -553,11 +692,51 @@ mod tests {
     }
 
     #[test]
-    fn languages_are_detected_among_those_with_models() {
-        assert_eq!(detect("Amanhã vou jogar com vocês à noite, se der tempo."), Some("pt"));
-        assert_eq!(detect("Ich habe heute keine Zeit, aber morgen gerne."), Some("de"));
-        assert_eq!(detect("我们今天去哪里吃饭？这个地方很好。"), Some("zh-Hans"));
-        assert_eq!(detect("我們今天去哪裡吃飯？這個地方很好。"), Some("zh-Hant"));
+    fn languages_are_guessed_among_those_with_models() {
+        assert_eq!(guess("Amanhã vou jogar com vocês à noite, se der tempo."), Some("pt"));
+        assert_eq!(guess("Ich habe heute keine Zeit, aber morgen gerne."), Some("de"));
+        assert_eq!(guess("我们今天去哪里吃饭？这个地方很好。"), Some("zh-Hans"));
+        assert_eq!(guess("我們今天去哪裡吃飯？這個地方很好。"), Some("zh-Hant"));
+        // Without the identification model, whatlang guesses.
+        assert_eq!(detect(None, "Ich habe heute keine Zeit, aber morgen gerne.", ""), Some("de"));
+    }
+
+    #[test]
+    fn an_unsure_language_is_weighed_with_the_authors_other_messages() {
+        let model = LangId::read(&langid::tiny_model()).unwrap();
+        // "hallo" alone is German, but not surely (88 %).
+        assert_eq!(detect(Some(&model), "hallo", ""), Some("de"));
+        assert_eq!(detect(Some(&model), "hallo", "hello hello hello"), Some("en"));
+        // Sure (96 %): what was written around it doesn't matter.
+        assert_eq!(detect(Some(&model), "hallo hallo hallo hallo", "hello hello hello"), Some("de"));
+    }
+
+    #[test]
+    fn identification_labels_become_model_languages() {
+        assert_eq!(model_language("de", ""), Some("de"));
+        assert_eq!(model_language("no", ""), Some("nb"));
+        assert_eq!(model_language("als", ""), Some("de"));
+        assert_eq!(model_language("zh", "這個"), Some("zh-Hant"));
+        assert_eq!(model_language("hy", ""), None, "no Armenian model");
+    }
+
+    #[test]
+    fn the_context_is_the_authors_nearest_other_messages() {
+        let message = |id: u64, author: u64, content: &str| {
+            let mut m = Message { id: Id(id), content: content.into(), ..Default::default() };
+            m.author.id = Id(author);
+            m
+        };
+        let list = [message(1, 7, "a"), message(2, 8, "b"), message(3, 7, "c"), message(4, 7, ""), message(5, 7, "this"), message(6, 7, "d")];
+        assert_eq!(context(&list, Id(5)), "c a d");
+        assert_eq!(context(&list, Id(2)), "");
+        assert_eq!(context(&list, Id(9)), "");
+        let many: Vec<Message> = (1..=9).map(|i| message(i, 7, &i.to_string())).collect();
+        assert_eq!(context(&many, Id(9)), "", "numbers aren't words");
+        let words: Vec<Message> = (1..=9).map(|i| message(i, 7, &format!("w{i}"))).collect();
+        assert_eq!(context(&words, Id(9)), "w8 w7 w6 w5 w4");
+        let fenced = [message(1, 7, "danke"), message(2, 7, "```rs\nlet x = 1;"), message(3, 7, "ja")];
+        assert_eq!(context(&fenced, Id(3)), "danke");
     }
 
     #[test]

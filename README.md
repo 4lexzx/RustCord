@@ -649,7 +649,8 @@ hover bar with `hover_bar`), `start` and `stop`. Settings are declared with
   switched on there (off by default). It sends nothing about you or your account.
 - Mozilla's download server (firefox-settings-attachments.cdn.mozilla.net), **only if you turn on**
   the Translate plugin, the first time you translate from or into a language: it downloads that
-  language's Firefox Translations model, which RustCord checks against the SHA-256 built into it.
+  language's Firefox Translations model (and, once, Firefox's 0.9 MB language identification
+  model), which RustCord checks against the SHA-256 built into it.
   The server sees your IP address and which language; messages are translated on your PC and
   never sent.
 

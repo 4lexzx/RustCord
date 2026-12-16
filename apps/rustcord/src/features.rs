@@ -2016,6 +2016,9 @@ impl RustCord {
             }
             return;
         }
+        if self.onboarding_covers_chat() {
+            return;
+        }
         let Some(channel) = self.current_channel else { return };
         for f in dropped {
             match (f.path, f.bytes) {
