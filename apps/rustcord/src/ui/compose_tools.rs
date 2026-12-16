@@ -24,6 +24,14 @@ const CREATE_PUBLIC_THREADS: u64 = 1 << 35;
 const CREATE_PRIVATE_THREADS: u64 = 1 << 36;
 const SEND_POLLS: u64 = 1 << 49;
 
+/// The open suggestion list of a typed command option: the field it belongs
+/// to, its (inserted text, shown label) rows and the highlighted row.
+struct PickPanel {
+    field: egui::Id,
+    picks: Vec<(String, String)>,
+    sel: usize,
+}
+
 /// Segoe Fluent glyphs for the "+" menu.
 const GLYPH_UPLOAD: &str = "\u{E898}";
 const GLYPH_THREAD: &str = crate::style::icon::THREAD;
@@ -1760,6 +1768,52 @@ impl RustCord {
         }
     }
 
+    /// What a typed slash command option suggests: members, roles or channels
+    /// whose name matches `text` (its "@" / "#" / "@&" sigil aside), best
+    /// matches first. Picking one puts its "@name" / "@&name" / "#name" in
+    /// the field; `run_command` turns that into the id Discord wants.
+    fn option_suggestions(&self, ch: Id, kind: u64, text: &str, channels: &[(String, String)], roles: &[(String, String)]) -> Vec<(String, String)> {
+        let q = text.trim_start_matches(['@', '#', '&']).trim().to_lowercase();
+        let rank = |name: &str| -> Option<u8> {
+            let n = name.to_lowercase();
+            if n.starts_with(&q) {
+                Some(0)
+            } else if n.contains(&q) {
+                Some(1)
+            } else {
+                None
+            }
+        };
+        let mut out: Vec<(u8, String, String)> = Vec::new();
+        if matches!(kind, 6 | 9) {
+            for (u, nick) in self.mention_pool(ch) {
+                let names = [u.username.as_str(), u.global_name.as_deref().unwrap_or(""), nick.as_deref().unwrap_or("")];
+                let Some(r) = names.iter().filter_map(|n| rank(n)).min() else { continue };
+                let label = match nick.as_deref().filter(|n| !n.is_empty() && *n != u.username) {
+                    Some(n) => format!("@{} ({n})", u.username),
+                    None => format!("@{}", u.username),
+                };
+                out.push((r, format!("@{}", u.username), label));
+            }
+        }
+        if matches!(kind, 8 | 9) {
+            for (_, name) in roles {
+                if let Some(r) = rank(name) {
+                    out.push((r, format!("@&{name}"), format!("@&{name}")));
+                }
+            }
+        }
+        if kind == 7 {
+            for (_, name) in channels {
+                if let Some(r) = rank(name) {
+                    out.push((r, format!("#{name}"), format!("#{name}")));
+                }
+            }
+        }
+        out.sort_by_key(|(r, _, _)| *r);
+        out.into_iter().map(|(_, insert, label)| (insert, label)).collect()
+    }
+
     /// The chosen command, filled in above the composer: one field per
     /// option, then Send (or Enter).
     pub(super) fn command_bar(&mut self, ui: &mut Ui, ch: Id) {
@@ -1769,6 +1823,7 @@ impl RustCord {
         let defs = option_defs(&d.cmd, &d.path);
         let mut run = false;
         let mut cancel = false;
+        let mut pick_state = std::mem::take(&mut self.compose.command_pick);
         let channels: Vec<(String, String)> = guild
             .map(|g| {
                 let mut v: Vec<(String, String)> = self
@@ -1820,6 +1875,7 @@ impl RustCord {
                             d.values.len() - 1
                         }
                     };
+                    let mut pick_panel: Option<PickPanel> = None;
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 8.0;
                         let (lr, _) = ui.allocate_exact_size(vec2(130.0, 26.0), Sense::hover());
@@ -1845,11 +1901,6 @@ impl RustCord {
                             let mut on = value == "true";
                             checkbox(ui, &t, &mut on, "");
                             *value = if on { "true".into() } else if value.is_empty() { String::new() } else { "false".into() };
-                        } else if kind == 7 {
-                            let list: Vec<(String, String)> = channels.iter().map(|(i, n)| (i.clone(), format!("#{n}"))).collect();
-                            combo(ui, &list, value, "cmd_channel");
-                        } else if kind == 8 {
-                            combo(ui, &roles, value, "cmd_role");
                         } else if kind == 11 {
                             // A file, sent with the command: its name in brand
                             // colour once picked (as Discord shows it), × to drop it.
@@ -1868,6 +1919,71 @@ impl RustCord {
                                     }
                                 }
                             }
+                        } else if (6..=9).contains(&kind) {
+                            // A member, channel, role or mentionable: typing
+                            // "@name" or "#name" offers what matches.
+                            let field_id = egui::Id::new(("cmd_opt", ch.0, name.as_str()));
+                            if ui.memory(|m| m.has_focus(field_id)) {
+                                let text = value.clone();
+                                if pick_state.field != name {
+                                    pick_state = crate::features::CommandPick { field: name.clone(), ..Default::default() };
+                                }
+                                if pick_state.text != text {
+                                    pick_state.text = text.clone();
+                                    pick_state.sel = 0;
+                                    pick_state.nav = 0;
+                                    pick_state.follow = true;
+                                }
+                                let closed = pick_state.closed.as_deref() == Some(text.as_str());
+                                let picks = if closed { Vec::new() } else { self.option_suggestions(ch, kind, &text, &channels, &roles) };
+                                if !picks.is_empty() {
+                                    let mut pick = false;
+                                    let mut esc = false;
+                                    ui.input_mut(|i| {
+                                        if i.consume_key(egui::Modifiers::NONE, Key::ArrowDown) {
+                                            pick_state.nav += 1;
+                                            pick_state.follow = true;
+                                        }
+                                        if i.consume_key(egui::Modifiers::NONE, Key::ArrowUp) {
+                                            pick_state.nav -= 1;
+                                            pick_state.follow = true;
+                                        }
+                                        if i.consume_key(egui::Modifiers::NONE, Key::Tab) || i.consume_key(egui::Modifiers::NONE, Key::Enter) {
+                                            pick = true;
+                                        }
+                                        if i.consume_key(egui::Modifiers::NONE, Key::Escape) {
+                                            esc = true;
+                                        }
+                                    });
+                                    if esc {
+                                        pick_state.closed = Some(text);
+                                    } else {
+                                        let n = picks.len() as i64;
+                                        let sel = (pick_state.sel as i64 + pick_state.nav as i64).rem_euclid(n) as usize;
+                                        pick_state.sel = sel;
+                                        pick_state.nav = 0;
+                                        if pick {
+                                            *value = picks[sel].0.clone();
+                                            pick_state.text = value.clone();
+                                            pick_state.closed = Some(value.clone());
+                                            pick_state.sel = 0;
+                                        } else {
+                                            pick_panel = Some(PickPanel { field: field_id, picks, sel });
+                                        }
+                                    }
+                                }
+                            }
+                            let hint = if matches!(kind, 6 | 9) { crate::i18n::trf("{hint} (user ID or username)", &[("hint", &hint)]) } else { hint.clone() };
+                            let r = ui.add(
+                                TextEdit::singleline(value)
+                                    .id(field_id)
+                                    .desired_width(ui.available_width())
+                                    .hint_text(RichText::new(hint).color(t.text_muted))
+                                    .font(FontId::proportional(14.0)),
+                            );
+                            if r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                                run = true;
+                            }
                         } else {
                             let hint = if matches!(kind, 6 | 9) { crate::i18n::trf("{hint} (user ID or username)", &[("hint", &hint)]) } else { hint.clone() };
                             let r = ui.add(
@@ -1881,8 +1997,35 @@ impl RustCord {
                             }
                         }
                     });
+                    if let Some(PickPanel { field: field_id, picks, sel }) = pick_panel {
+                        let value = &mut d.values[idx].1;
+                        Frame::none()
+                            .fill(t.bg_secondary)
+                            .rounding(egui::Rounding { nw: 0.0, ne: 0.0, sw: 6.0, se: 6.0 })
+                            .inner_margin(Margin::symmetric(10.0, 4.0))
+                            .show(ui, |ui| {
+                                ScrollArea::vertical().max_height(180.0).auto_shrink([false, true]).show(ui, |ui| {
+                                    for (i, (insert, label)) in picks.iter().enumerate() {
+                                        let r = crate::ui::select::option(ui, i == sel, label.clone());
+                                        if i == sel && pick_state.follow {
+                                            r.scroll_to_me(Some(egui::Align::Center));
+                                        }
+                                        if r.clicked() {
+                                            *value = insert.clone();
+                                            pick_state.text = value.clone();
+                                            pick_state.closed = Some(value.clone());
+                                            pick_state.sel = 0;
+                                            pick_state.follow = false;
+                                            ui.memory_mut(|m| m.request_focus(field_id));
+                                        }
+                                    }
+                                });
+                            });
+                    }
+                    pick_state.follow = false;
                 }
             });
+        self.compose.command_pick = pick_state;
         if run {
             match self.run_command(&d) {
                 Ok(()) => return,
@@ -1998,13 +2141,61 @@ impl RustCord {
                     json!(uploads.len() - 1)
                 }
                 6 | 9 => {
-                    let id = v.trim_start_matches("<@").trim_start_matches('!').trim_end_matches('>').trim_start_matches('@');
-                    if id.chars().all(|c| c.is_ascii_digit()) {
+                    // A user (or, for a mentionable, a role): an id, or the
+                    // "@name" / "@&role" the suggestion list put in.
+                    let raw = v.trim();
+                    let role_mark = raw.starts_with("@&") || raw.starts_with("<@&");
+                    let id = raw
+                        .trim_start_matches("<@")
+                        .trim_start_matches(['!', '&', '@'])
+                        .trim_end_matches('>')
+                        .trim_start_matches('@')
+                        .trim();
+                    if !id.is_empty() && id.chars().all(|c| c.is_ascii_digit()) {
                         json!(id)
                     } else {
                         let lower = id.to_lowercase();
-                        let found = self.store.users.values().find(|u| u.username.to_lowercase() == lower || u.display_name().to_lowercase() == lower);
-                        json!(found.map(|u| u.id.to_string()).ok_or(crate::i18n::trf("Couldn't find a user called {id}.", &[("id", &id)]))?)
+                        let guild = self.store.channels.get(&d.channel).and_then(|c| c.guild_id);
+                        let role = guild
+                            .filter(|_| kind == 9)
+                            .and_then(|g| self.store.guilds.get(&g))
+                            .and_then(|g| g.guild.roles.iter().find(|r| r.name.to_lowercase() == lower))
+                            .map(|r| r.id.to_string());
+                        let user = (!role_mark)
+                            .then(|| self.store.users.values().find(|u| u.username.to_lowercase() == lower || u.display_name().to_lowercase() == lower))
+                            .flatten()
+                            .map(|u| u.id.to_string());
+                        match (user, role) {
+                            (Some(id), _) | (None, Some(id)) => json!(id),
+                            (None, None) if role_mark => return Err(crate::i18n::trf("Couldn't find a role called {id}.", &[("id", &id)])),
+                            (None, None) => return Err(crate::i18n::trf("Couldn't find a user called {id}.", &[("id", &id)])),
+                        }
+                    }
+                }
+                7 => {
+                    // A channel: an id, "#name" or "name".
+                    let id = v.trim().trim_start_matches("<#").trim_end_matches('>').trim_start_matches('#').trim();
+                    if !id.is_empty() && id.chars().all(|c| c.is_ascii_digit()) {
+                        json!(id)
+                    } else {
+                        let lower = id.to_lowercase();
+                        let guild = self.store.channels.get(&d.channel).and_then(|c| c.guild_id);
+                        let found = guild.and_then(|g| {
+                            self.store.channels.values().find(|c| c.guild_id == Some(g) && c.name.as_deref().is_some_and(|n| n.to_lowercase() == lower))
+                        });
+                        json!(found.map(|c| c.id.to_string()).ok_or(crate::i18n::trf("Couldn't find a channel called \"{name}\".", &[("name", &id)]))?)
+                    }
+                }
+                8 => {
+                    // A role: an id, "@&name", "@name" or "name".
+                    let id = v.trim().trim_start_matches("<@&").trim_start_matches("@&").trim_start_matches(['@', '&']).trim_end_matches('>').trim();
+                    if !id.is_empty() && id.chars().all(|c| c.is_ascii_digit()) {
+                        json!(id)
+                    } else {
+                        let lower = id.to_lowercase();
+                        let guild = self.store.channels.get(&d.channel).and_then(|c| c.guild_id);
+                        let found = guild.and_then(|g| self.store.guilds.get(&g)).and_then(|g| g.guild.roles.iter().find(|r| r.name.to_lowercase() == lower));
+                        json!(found.map(|r| r.id.to_string()).ok_or(crate::i18n::trf("Couldn't find a role called {id}.", &[("id", &id)]))?)
                     }
                 }
                 _ if !def["choices"].is_null() => def["choices"]
