@@ -378,9 +378,10 @@ mod linux {
     async fn post(title: &str, text: &str, at: Option<(Option<Id>, Id)>) -> zbus::Result<()> {
         let connection = connection().await?;
         let mut hints = std::collections::HashMap::new();
-        // The app's own icon in the notification, and no sound of its own:
-        // RustCord plays its.
-        hints.insert("desktop-entry", zbus::zvariant::Value::from("rustcord"));
+        // No sound of its own: RustCord plays its. (No "desktop-entry" either:
+        // Plasma 6.8 hands that app id to KWin for the activation token, and
+        // KWin then shows its launch feedback cursor for an app that is already
+        // running. KDE bug 509169, fixed upstream after 6.8.4.)
         hints.insert("suppress-sound", zbus::zvariant::Value::from(true));
         // A click runs the default action, which opens the conversation.
         let open = crate::i18n::tr("Open");
