@@ -133,6 +133,9 @@ pub struct ComposeTools {
     pub command: Option<CommandDraft>,
     /// The suggestion list of a slash command option being typed.
     pub command_pick: CommandPick,
+    /// Put the caret in the command bar's first field next frame (a command
+    /// was just chosen: the keyboard can fill it in without the mouse).
+    pub command_focus: bool,
     /// Commands with files, waiting for them to be stored: the store
     /// request's tag and the interaction to send then.
     pub command_files: Vec<(String, serde_json::Value)>,

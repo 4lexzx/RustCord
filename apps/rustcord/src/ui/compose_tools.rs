@@ -24,12 +24,57 @@ const CREATE_PUBLIC_THREADS: u64 = 1 << 35;
 const CREATE_PRIVATE_THREADS: u64 = 1 << 36;
 const SEND_POLLS: u64 = 1 << 49;
 
+/// One suggestion of a typed slash command option: what picking it puts in
+/// the field, what its row shows, and the member's picture for a user.
+struct Suggestion {
+    insert: String,
+    label: String,
+    avatar: Option<(Option<String>, String)>,
+}
+
 /// The open suggestion list of a typed command option: the field it belongs
-/// to, its (inserted text, shown label) rows and the highlighted row.
+/// to, its rows and the highlighted one.
 struct PickPanel {
     field: egui::Id,
-    picks: Vec<(String, String)>,
+    picks: Vec<Suggestion>,
     sel: usize,
+}
+
+/// Whether a command option is typed into a text field (as opposed to a
+/// dropdown of choices, a checkbox or a file picker).
+fn text_option(def: &Value) -> bool {
+    let kind = def["type"].as_u64().unwrap_or(3);
+    def["choices"].is_null() && !matches!(kind, 5 | 11)
+}
+
+/// The egui id of a slash command option's text field.
+fn option_field_id(ch: Id, name: &str) -> egui::Id {
+    egui::Id::new(("cmd_opt", ch.0, name))
+}
+
+/// One row of the suggestion list under a typed command option: the member's
+/// picture beside their name (roles and channels have none).
+fn suggestion_row(ui: &mut Ui, t: &Theme, s: &Suggestion, selected: bool) -> egui::Response {
+    let w = ui.available_width();
+    let (rect, resp) = ui.allocate_exact_size(vec2(w, 36.0), Sense::click());
+    if ui.is_rect_visible(rect) {
+        let fill = if selected {
+            t.controls.active
+        } else if resp.hovered() {
+            t.bg_selected
+        } else {
+            Color32::TRANSPARENT
+        };
+        ui.painter().rect_filled(rect, 4.0, fill);
+        let mut text_left = rect.left() + 8.0;
+        if let Some((url, name)) = &s.avatar {
+            let av = Rect::from_center_size(pos2(rect.left() + 8.0 + 12.0, rect.center().y), vec2(24.0, 24.0));
+            super::paint_avatar(ui, av, url.clone(), name);
+            text_left = av.right() + 10.0;
+        }
+        ui.painter().text(pos2(text_left, rect.center().y), Align2::LEFT_CENTER, &s.label, FontId::proportional(14.0), t.header_primary);
+    }
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 /// Segoe Fluent glyphs for the "+" menu.
@@ -1751,6 +1796,7 @@ impl RustCord {
             self.drafts.insert(ch, String::new());
             self.compose.apps_sel = 0;
             self.compose.command = Some(CommandDraft { channel: ch, cmd, app_name, path, values: Vec::new() });
+            self.compose.command_focus = true;
         } else if ctx.input(|i| i.key_pressed(Key::Escape)) {
             self.compose.apps_dismissed = Some((ch, draft));
         }
@@ -1772,7 +1818,7 @@ impl RustCord {
     /// whose name matches `text` (its "@" / "#" / "@&" sigil aside), best
     /// matches first. Picking one puts its "@name" / "@&name" / "#name" in
     /// the field; `run_command` turns that into the id Discord wants.
-    fn option_suggestions(&self, ch: Id, kind: u64, text: &str, channels: &[(String, String)], roles: &[(String, String)]) -> Vec<(String, String)> {
+    fn option_suggestions(&self, ch: Id, kind: u64, text: &str, channels: &[(String, String)], roles: &[(String, String)]) -> Vec<Suggestion> {
         let q = text.trim_start_matches(['@', '#', '&']).trim().to_lowercase();
         let rank = |name: &str| -> Option<u8> {
             let n = name.to_lowercase();
@@ -1784,7 +1830,7 @@ impl RustCord {
                 None
             }
         };
-        let mut out: Vec<(u8, String, String)> = Vec::new();
+        let mut out: Vec<(u8, Suggestion)> = Vec::new();
         if matches!(kind, 6 | 9) {
             for (u, nick) in self.mention_pool(ch) {
                 let names = [u.username.as_str(), u.global_name.as_deref().unwrap_or(""), nick.as_deref().unwrap_or("")];
@@ -1793,25 +1839,26 @@ impl RustCord {
                     Some(n) => format!("@{} ({n})", u.username),
                     None => format!("@{}", u.username),
                 };
-                out.push((r, format!("@{}", u.username), label));
+                let avatar = Some((u.avatar_url(64), u.username.clone()));
+                out.push((r, Suggestion { insert: format!("@{}", u.username), label, avatar }));
             }
         }
         if matches!(kind, 8 | 9) {
             for (_, name) in roles {
                 if let Some(r) = rank(name) {
-                    out.push((r, format!("@&{name}"), format!("@&{name}")));
+                    out.push((r, Suggestion { insert: format!("@&{name}"), label: format!("@&{name}"), avatar: None }));
                 }
             }
         }
         if kind == 7 {
             for (_, name) in channels {
                 if let Some(r) = rank(name) {
-                    out.push((r, format!("#{name}"), format!("#{name}")));
+                    out.push((r, Suggestion { insert: format!("#{name}"), label: format!("#{name}"), avatar: None }));
                 }
             }
         }
-        out.sort_by_key(|(r, _, _)| *r);
-        out.into_iter().map(|(_, insert, label)| (insert, label)).collect()
+        out.sort_by_key(|(r, _)| *r);
+        out.into_iter().map(|(_, s)| s).collect()
     }
 
     /// The chosen command, filled in above the composer: one field per
@@ -1824,6 +1871,11 @@ impl RustCord {
         let mut run = false;
         let mut cancel = false;
         let mut pick_state = std::mem::take(&mut self.compose.command_pick);
+        if std::mem::take(&mut self.compose.command_focus) {
+            if let Some(def) = defs.iter().find(|def| text_option(def)) {
+                ui.memory_mut(|m| m.request_focus(option_field_id(ch, def["name"].as_str().unwrap_or(""))));
+            }
+        }
         let channels: Vec<(String, String)> = guild
             .map(|g| {
                 let mut v: Vec<(String, String)> = self
@@ -1922,7 +1974,7 @@ impl RustCord {
                         } else if (6..=9).contains(&kind) {
                             // A member, channel, role or mentionable: typing
                             // "@name" or "#name" offers what matches.
-                            let field_id = egui::Id::new(("cmd_opt", ch.0, name.as_str()));
+                            let field_id = option_field_id(ch, &name);
                             if ui.memory(|m| m.has_focus(field_id)) {
                                 let text = value.clone();
                                 if pick_state.field != name {
@@ -1938,6 +1990,7 @@ impl RustCord {
                                 let picks = if closed { Vec::new() } else { self.option_suggestions(ch, kind, &text, &channels, &roles) };
                                 if !picks.is_empty() {
                                     let mut pick = false;
+                                    let mut by_tab = false;
                                     let mut esc = false;
                                     ui.input_mut(|i| {
                                         if i.consume_key(egui::Modifiers::NONE, Key::ArrowDown) {
@@ -1948,7 +2001,11 @@ impl RustCord {
                                             pick_state.nav -= 1;
                                             pick_state.follow = true;
                                         }
-                                        if i.consume_key(egui::Modifiers::NONE, Key::Tab) || i.consume_key(egui::Modifiers::NONE, Key::Enter) {
+                                        if i.consume_key(egui::Modifiers::NONE, Key::Tab) {
+                                            pick = true;
+                                            by_tab = true;
+                                        }
+                                        if i.consume_key(egui::Modifiers::NONE, Key::Enter) {
                                             pick = true;
                                         }
                                         if i.consume_key(egui::Modifiers::NONE, Key::Escape) {
@@ -1963,14 +2020,24 @@ impl RustCord {
                                         pick_state.sel = sel;
                                         pick_state.nav = 0;
                                         if pick {
-                                            *value = picks[sel].0.clone();
+                                            *value = picks[sel].insert.clone();
                                             pick_state.text = value.clone();
                                             pick_state.closed = Some(value.clone());
                                             pick_state.sel = 0;
+                                            // Tab picked: move on to the next option.
+                                            if by_tab {
+                                                let pos = defs.iter().position(|def| def["name"].as_str() == Some(name.as_str())).unwrap_or(usize::MAX);
+                                                if let Some(next) = defs.iter().skip(pos.saturating_add(1)).find(|def| text_option(def)) {
+                                                    ui.memory_mut(|m| m.request_focus(option_field_id(ch, next["name"].as_str().unwrap_or(""))));
+                                                }
+                                            }
                                         } else {
                                             pick_panel = Some(PickPanel { field: field_id, picks, sel });
                                         }
                                     }
+                                } else if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape)) {
+                                    // The list is closed (Escape, or a pick): Escape cancels the command.
+                                    cancel = true;
                                 }
                             }
                             let hint = if matches!(kind, 6 | 9) { crate::i18n::trf("{hint} (user ID or username)", &[("hint", &hint)]) } else { hint.clone() };
@@ -1985,9 +2052,14 @@ impl RustCord {
                                 run = true;
                             }
                         } else {
+                            let field_id = option_field_id(ch, &name);
+                            if ui.memory(|m| m.has_focus(field_id)) && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape)) {
+                                cancel = true;
+                            }
                             let hint = if matches!(kind, 6 | 9) { crate::i18n::trf("{hint} (user ID or username)", &[("hint", &hint)]) } else { hint.clone() };
                             let r = ui.add(
                                 TextEdit::singleline(value)
+                                    .id(field_id)
                                     .desired_width(ui.available_width())
                                     .hint_text(RichText::new(hint).color(t.text_muted))
                                     .font(FontId::proportional(14.0)),
@@ -2005,13 +2077,13 @@ impl RustCord {
                             .inner_margin(Margin::symmetric(10.0, 4.0))
                             .show(ui, |ui| {
                                 ScrollArea::vertical().max_height(180.0).auto_shrink([false, true]).show(ui, |ui| {
-                                    for (i, (insert, label)) in picks.iter().enumerate() {
-                                        let r = crate::ui::select::option(ui, i == sel, label.clone());
+                                    for (i, s) in picks.iter().enumerate() {
+                                        let r = suggestion_row(ui, &t, s, i == sel);
                                         if i == sel && pick_state.follow {
                                             r.scroll_to_me(Some(egui::Align::Center));
                                         }
                                         if r.clicked() {
-                                            *value = insert.clone();
+                                            *value = s.insert.clone();
                                             pick_state.text = value.clone();
                                             pick_state.closed = Some(value.clone());
                                             pick_state.sel = 0;
@@ -2028,12 +2100,31 @@ impl RustCord {
         self.compose.command_pick = pick_state;
         if run {
             match self.run_command(&d) {
-                Ok(()) => return,
-                Err(e) => self.toast(e, true),
+                Ok(()) => {
+                    self.compose.focus_composer = true;
+                    return;
+                }
+                Err(e) => {
+                    self.toast(e, true);
+                    // Put the caret back in the first empty required option
+                    // (or the first typed one), so the keyboard can carry on.
+                    let missing = defs
+                        .iter()
+                        .find(|def| {
+                            def["required"].as_bool().unwrap_or(false)
+                                && d.values.iter().find(|(n, _)| n == def["name"].as_str().unwrap_or("")).is_none_or(|(_, v)| v.trim().is_empty())
+                        })
+                        .or_else(|| defs.iter().find(|def| text_option(def)));
+                    if let Some(def) = missing {
+                        ui.memory_mut(|m| m.request_focus(option_field_id(ch, def["name"].as_str().unwrap_or(""))));
+                    }
+                }
             }
         }
         if !cancel {
             self.compose.command = Some(d);
+        } else {
+            self.compose.focus_composer = true;
         }
     }
 
