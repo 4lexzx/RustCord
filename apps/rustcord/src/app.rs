@@ -4010,7 +4010,8 @@ impl RustCord {
     /// does while you're looking at it, and a thread open beside it the same
     /// way. Throttled; skipped after "Mark Unread".
     fn auto_ack(&mut self, ctx: &egui::Context) {
-        if self.screen != Screen::Main || !ctx.input(|i| i.focused) {
+        // (Not while onboarding hides the chat.)
+        if self.screen != Screen::Main || !ctx.input(|i| i.focused) || self.onboarding_covers_chat() {
             return;
         }
         for ch in [self.current_channel, self.split_thread()].into_iter().flatten() {
@@ -4476,7 +4477,8 @@ impl RustCord {
             rencord::ActionOutcome::Translate { from, to, below } => {
                 if let Some(m) = self.store.message(channel, msg) {
                     let text = m.content.clone();
-                    self.translator.translate(&self.ctx, msg, &text, from.as_deref(), to.as_deref(), below);
+                    let context = self.store.messages.get(&channel).map(|c| crate::translate::context(&c.list, msg)).unwrap_or_default();
+                    self.translator.translate(&self.ctx, msg, &text, context, from.as_deref(), to.as_deref(), below);
                 }
             }
             _ => {}
@@ -4762,7 +4764,7 @@ impl RustCord {
         if muted || blocked || self.store.my_status == "dnd" {
             return;
         }
-        let reading = self.screen == Screen::Main && self.current_channel == Some(channel) && self.ctx.input(|i| i.focused);
+        let reading = self.screen == Screen::Main && self.current_channel == Some(channel) && self.ctx.input(|i| i.focused) && !self.onboarding_covers_chat();
         let sound = if reading { self.prefs.sound_current_channel } else { self.prefs.sound_message };
         if sound && self.prefs.sounds_allowed() {
             self.audio.cue(crate::audio::Cue::Message, self.cue_volume());

@@ -79,6 +79,8 @@ pub enum UiAction {
     DismissTranslation(Id),
     OpenPicker { channel: Id, msg: Id, pos: Pos2 },
     OpenProfile { user: Box<User>, guild: Option<Id>, pos: Pos2 },
+    /// The full profile, opened on one of its tabs (`profile::TAB_*`).
+    OpenFullProfile { user: Box<User>, tab: u8 },
     /// A server message's author was right-clicked: the member menu.
     MemberMenu { guild: Id, user: Box<User>, pos: Pos2 },
     /// Open an image / GIF in the in-app viewer.
@@ -2168,6 +2170,7 @@ impl RustCord {
                     self.open_profile(*user, guild, pos);
                 }
             }
+            UiAction::OpenFullProfile { user, tab } => self.open_full_profile_on(*user, None, tab),
             UiAction::View(v) => self.viewer = Some(v.into()),
             UiAction::ViewMany(v) => self.viewer = Some(v),
             UiAction::OpenTag { guild, pos } => self.open_tag_popout(guild, pos),
@@ -2275,8 +2278,9 @@ impl RustCord {
                         if resp.hovered() {
                             ui.painter().hline(text.x_range(), text.bottom() - 1.0, Stroke::new(1.0_f32, t.header_secondary));
                         }
+                        // Discord web's DM intro opens the full profile on Mutual Servers.
                         if resp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
-                            actions.push(UiAction::OpenProfile { user: Box::new(u.clone()), guild: None, pos: r.right_top() });
+                            actions.push(UiAction::OpenFullProfile { user: Box::new(u.clone()), tab: super::profile::TAB_SERVERS });
                         }
                         divider(ui);
                     }
