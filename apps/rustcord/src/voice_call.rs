@@ -296,6 +296,9 @@ pub struct VoicePrefs {
     pub always_preview_video: bool,
     /// "Video Hardware Acceleration": streams and cameras encoded and decoded on the GPU.
     pub video_hardware_acceleration: bool,
+    /// Windows' "Fix Frozen Fullscreen Games": a shared game whose exclusive fullscreen froze
+    /// the stream gets a one pixel taller window while you stream it (`voice::set_fullscreen_fix`).
+    pub fullscreen_fix: bool,
     /// Go Live's Stream Mode, by Discord's preset numbers: 1 Gaming (smoother
     /// video), 2 Screenshare (clearer text), 3 Custom (golive.rs `PRESET_*`).
     pub stream_preset: u8,
@@ -364,6 +367,7 @@ impl Default for VoicePrefs {
             camera_device_name: None,
             always_preview_video: false,
             video_hardware_acceleration: true,
+            fullscreen_fix: true,
             stream_preset: crate::golive::PRESET_GAMING,
             stream_resolution: 720,
             stream_fps: 30,
@@ -530,6 +534,7 @@ impl VoiceUi {
     pub fn apply(&self) {
         voice::set_audio_settings(&self.prefs.audio());
         voice::set_video_hardware_acceleration(self.prefs.video_hardware_acceleration);
+        voice::set_fullscreen_fix(self.prefs.fullscreen_fix);
         // (Push to Talk without a key yet would mute you for good: voice activity until one is set.)
         crate::hotkey::set_push_to_talk((self.prefs.push_to_talk && self.prefs.ptt_key != 0).then_some(self.prefs.ptt_key));
         use crate::hotkey::Toggle;

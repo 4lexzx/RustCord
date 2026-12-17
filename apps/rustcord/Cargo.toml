@@ -63,7 +63,8 @@ sha2 = "0.10"
 # The Translate plugin, on this PC (src/translate.rs): Firefox Translations'
 # engine in Rust (MPL-2.0; its scalar kernel, no C++ build, and its int8
 # embeddings, ~50 MB less RAM), whatlang to tell which language a message
-# is in, and zstd (already in the build through reqwest) for the models.
+# is in when Firefox's language identification model can't be had, and zstd
+# (already in the build through reqwest) for the models.
 fxtranslate = { version = "0.5", default-features = false, features = ["lean-embed", "mmap"] }
 whatlang = "0.18"
 zstd = { version = "0.14", default-features = false }
@@ -139,6 +140,9 @@ ab_glyph = "0.2"
 # Video decoding (Media Foundation), the spell checker and COM helpers.
 windows = { version = "0.58", features = [
     "Foundation_Numerics",
+    # CompressToFit's video conversion: Windows' own transcoder (src/compress/video.rs).
+    "Media_Transcoding", "Media_MediaProperties", "Storage_FileProperties", "Storage_Streams",
+    "Win32_System_WinRT",
     "Win32_Foundation",
     # Windows' spell checker (the message box's spell checking).
     "Win32_Globalization",

@@ -1126,10 +1126,15 @@ impl RustCord {
 
     // ---- Discord's frecency settings (favourite GIFs, sticker use) -------
 
-    /// Fetch settings-proto 2 unless it's fresh or on its way.
+    /// Fetch settings-proto 2 unless it's fresh or on its way. (The demo
+    /// has no account: its favourites start empty and stay on this PC.)
     pub fn want_frecency(&mut self) {
+        if self.demo {
+            self.compose.frecency.get_or_insert_with(Frecency::default);
+            return;
+        }
         let fresh = self.compose.frecency_at.is_some_and(|t| t.elapsed() < Duration::from_secs(120));
-        if self.demo || fresh || self.api_busy("expr:frecency") || self.api_busy("expr:fav") {
+        if fresh || self.api_busy("expr:frecency") || self.api_busy("expr:fav") {
             return;
         }
         self.compose.frecency_at = Some(Instant::now());
@@ -1138,6 +1143,7 @@ impl RustCord {
 
     fn frecency_tick(&mut self) {
         self.emoji_sync_tick();
+        self.replay_waiting_gif();
         if let Some(r) = self.api_take("expr:frecency") {
             match r.map(|v| v["settings"].as_str().map(decode_frecency)) {
                 Ok(Some(Ok(f))) => {
@@ -1146,6 +1152,10 @@ impl RustCord {
                 }
                 Ok(_) => log::warn!("frecency settings: couldn't decode"),
                 Err(e) => log::warn!("frecency settings: {e}"),
+            }
+            // (A star clicked meanwhile waits no longer if they didn't come.)
+            if self.compose.frecency.is_none() {
+                self.compose.gif_waiting = None;
             }
         }
         let Some(r) = self.api_take("expr:fav") else { return };
@@ -1180,6 +1190,26 @@ impl RustCord {
                 self.compose.frecency_at = None;
                 self.want_frecency();
             }
+        }
+    }
+
+    /// A GIF's star in a message was clicked: `add` it (it wasn't a
+    /// favourite then), or take it out. Made once the favourites are in and
+    /// no other change is being saved.
+    pub(super) fn favorite_gif(&mut self, gif: FavoriteGif, add: bool) {
+        self.compose.gif_waiting = Some((gif, add));
+        if self.compose.frecency.is_none() {
+            self.want_frecency();
+        }
+        self.replay_waiting_gif();
+    }
+
+    fn replay_waiting_gif(&mut self) {
+        if self.compose.gif_waiting.is_none() || self.compose.frecency.is_none() || self.api_busy("expr:frecency") || self.api_busy("expr:fav") {
+            return;
+        }
+        if let Some((gif, add)) = self.compose.gif_waiting.take() {
+            self.edit_favorites(super::expression_favorites::FavEdit::Gif(gif, add), false);
         }
     }
 
@@ -1805,7 +1835,7 @@ impl RustCord {
                     sections.push(Section { key: (1 << 62) + 1, title: crate::i18n::trf("Top Emoji in {name}", &[("name", &g.guild.name)]), badge: guild_badge(&g.guild), guild: Some(g.guild.id), locked: false, items });
                 }
             }
-            let items: Vec<EmojiItem> = match frecency {
+            let items: Vec<EmojiItem> = match frecency.filter(|_| !self.demo) {
                 Some(f) => {
                     let now = minute * 60_000;
                     let keys = if reacting { f.frequent_reactions(now) } else { f.frequent_emoji(now) };

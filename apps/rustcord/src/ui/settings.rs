@@ -74,7 +74,7 @@ fn value_text(v: &SettingValue) -> String {
 fn setting_widget(ui: &mut Ui, t: &Theme, salt: usize, def: &SettingDef, current: SettingValue, words: &[String]) -> Option<SettingValue> {
     let mut out = None;
     let body = egui::TextStyle::Body.resolve(ui.style());
-    let label = |color: Color32| plugin_search::marked(t, def.label, words, false, body.clone(), color, f32::INFINITY);
+    let label = |color: Color32| plugin_search::marked(t, crate::i18n::tr(def.label), words, false, body.clone(), color, f32::INFINITY);
     match &def.kind {
         SettingKind::Bool { .. } => {
             let mut on = matches!(current, SettingValue::Bool(true));
@@ -123,7 +123,7 @@ fn setting_widget(ui: &mut Ui, t: &Theme, salt: usize, def: &SettingDef, current
         }
     }
     if !def.description.is_empty() {
-        ui.label(plugin_search::marked(t, def.description, words, false, FontId::proportional(12.0), t.text_muted, f32::INFINITY));
+        ui.label(plugin_search::marked(t, crate::i18n::tr(def.description), words, false, FontId::proportional(12.0), t.text_muted, f32::INFINITY));
     }
     ui.add_space(8.0);
     out
@@ -1412,8 +1412,8 @@ impl RustCord {
         };
         match self.account_edit.step {
             1 => {
+                // (The dialog closing on the new name says it, as on Discord.)
                 keep_me(self, &v);
-                self.toast(crate::i18n::tr("Username changed."), false);
                 self.account_edit = Default::default();
             }
             10 => self.account_edit.email_sent = true,
@@ -1428,7 +1428,6 @@ impl RustCord {
             }
             3 => {
                 self.account_edit = Default::default();
-                self.toast(crate::i18n::tr("Password changed."), false);
                 // A new password means a new session key: keep it, reconnect with it.
                 if let Some(token) = v["token"].as_str().filter(|t| !t.is_empty()) {
                     self.login_with_token(token.to_string());
@@ -1441,7 +1440,7 @@ impl RustCord {
                         list.retain(|d| d["id_hash"].as_str() != Some(gone.as_str()));
                     }
                 }
-                self.toast(crate::i18n::tr("That device was logged out."), false);
+                // (It leaves the list, as on Discord; the same below.)
             }
             5 => {
                 let gone = std::mem::take(&mut self.account_edit).device;
@@ -1451,7 +1450,6 @@ impl RustCord {
                         list.retain(|d| !d["id_hash"].as_str().is_some_and(|h| gone.contains(h)));
                     }
                 }
-                self.toast(crate::i18n::tr("Your other devices were logged out."), false);
             }
             _ => {}
         }
@@ -1853,7 +1851,7 @@ impl RustCord {
             self.prefs.desktop_notifications = v;
             self.save_prefs();
             if v {
-                crate::tray::notify("RustCord", crate::i18n::tr("Notifications are on."));
+                crate::tray::notify(crate::tray::Notification { title: "RustCord".into(), text: crate::i18n::tr("Notifications are on.").into(), avatar: None, target: None });
             }
         }
         // (Discord's desktop app offers it on Windows only.)
@@ -2334,13 +2332,28 @@ impl RustCord {
         if !self.demo {
             self.api_get_once("us:harvest", "/users/@me/harvest");
         }
+        // Discord's answer comes in a dialog with one "Okay".
+        let answer_id = egui::Id::new("settings_harvest_answer");
         match self.api_take("us:harvest-post") {
             Some(Ok(v)) => {
                 self.api_results.insert("us:harvest".into(), Ok(v));
-                self.toast(crate::i18n::tr("Data requested. Discord will email you when it's ready."), false);
+                ui.data_mut(|d| d.insert_temp::<Result<(), String>>(answer_id, Ok(())));
             }
-            Some(Err(e)) => self.toast(crate::i18n::trf("Couldn't request your data: {e}", &[("e", &e)]), true),
+            Some(Err(e)) => {
+                log::warn!("settings: data request refused: {e}");
+                ui.data_mut(|d| d.insert_temp::<Result<(), String>>(answer_id, Err(e)));
+            }
             None => {}
+        }
+        if let Some(answer) = ui.data(|d| d.get_temp::<Result<(), String>>(answer_id)) {
+            let (title, body) = match &answer {
+                Ok(()) => ("Request received", crate::i18n::tr("Data requested. Discord will email you when it's ready.")),
+                Err(e) => ("Oops, something went wrong...", e.as_str()),
+            };
+            let shown = super::button::Alert::new("settings_harvest_answer", crate::i18n::tr(title), super::button::Button::primary("Okay")).subtitle(body).alone().enter_confirms().order(egui::Order::Tooltip).show(ui.ctx(), t, |_| {});
+            if shown.confirm || shown.cancel {
+                ui.data_mut(|d| d.remove::<Result<(), String>>(answer_id));
+            }
         }
         let asked = match self.api_results.get("us:harvest") {
             Some(Ok(v)) => v["created_at"].as_str().map(long_date),
@@ -2826,10 +2839,13 @@ impl RustCord {
             self.prefs.open_animations = v;
             self.save_prefs();
         }
-        let stays = [5u32, 10, 15, 30, 60];
-        let at = stays.iter().position(|s| *s == self.prefs.toast_seconds).unwrap_or(0);
-        if let Some(i) = marks_slider(ui, t, "Minimum notification duration", "Keep RustCord's pop-up messages (like \"Link copied.\") on screen for at least this long.", &["5s", "10s", "15s", "30s", "60s"], at) {
-            self.prefs.toast_seconds = stays[i];
+        // Discord's: a mark for every second from 3 to 20, labelled at 3, 5,
+        // 10, 15 and 20.
+        use crate::ui::toast::{MAX_SECONDS, MIN_SECONDS};
+        const MARKS: [&str; (MAX_SECONDS - MIN_SECONDS + 1) as usize] = ["3s", "", "5s", "", "", "", "", "10s", "", "", "", "", "15s", "", "", "", "", "20s"];
+        let at = (self.prefs.toast_seconds.clamp(MIN_SECONDS, MAX_SECONDS) - MIN_SECONDS) as usize;
+        if let Some(i) = marks_slider(ui, t, "Minimum notification duration", "Keep pop-up notifications on screen for at least this long. Notifications that already stay longer are unaffected.", &MARKS, at) {
+            self.prefs.toast_seconds = MIN_SECONDS + i as u32;
             self.save_prefs();
         }
         if ready {
@@ -3193,7 +3209,7 @@ impl RustCord {
                         }
                     });
                 });
-                ui.label(plugin_search::marked(t, e.meta.description, &words, false, body.clone(), t.text_normal, f32::INFINITY));
+                ui.label(plugin_search::marked(t, crate::i18n::tr(e.meta.description), &words, false, body.clone(), t.text_normal, f32::INFINITY));
                 if let Some(c) = &e.crashed {
                     ui.colored_label(t.danger, c);
                 }
@@ -3223,6 +3239,10 @@ impl RustCord {
         }
         for (i, on) in toggles {
             self.rencord.set_enabled(i, on);
+            // (Switched off, the Spotify player forgets what it showed.)
+            if !on && self.rencord.entries().get(i).is_some_and(|e| e.meta.id == rencord::plugins::spotify_controls::ID) {
+                self.spotify_panel = Default::default();
+            }
         }
         for (i, key, value) in changes {
             self.rencord.set_setting(i, key, value);
@@ -3900,6 +3920,17 @@ impl RustCord {
             self.voice_ui.prefs.hide_stream_info = !on;
             self.voice_ui.changed();
         }
+        #[cfg(windows)]
+        if let Some(on) = toggle_row(
+            ui,
+            t,
+            "Fix Frozen Fullscreen Games",
+            "On some PCs, Windows can't capture a game in exclusive fullscreen, and your stream freezes. RustCord then makes the game's window one pixel taller while you stream it, so Windows can capture it. This can cost the game a little performance.",
+            self.voice_ui.prefs.fullscreen_fix,
+        ) {
+            self.voice_ui.prefs.fullscreen_fix = on;
+            self.voice_ui.changed();
+        }
 
         section(ui, t, 3, "Sounds");
         if let Some(on) = toggle_row(ui, t, "Voice chimes", "A short chime when you mute, unmute, deafen, undeafen, join or leave a call, and when someone joins or leaves yours", self.voice_ui.prefs.sounds) {
@@ -3992,7 +4023,6 @@ impl RustCord {
                 self.voice_ui.changed();
                 self.prefs.muted_cues.clear();
                 self.save_prefs();
-                self.toast(crate::i18n::tr("Voice & Video settings were reset."), false);
             }
             ui.data_mut(|d| d.insert_temp(confirm_id, !sure));
         }

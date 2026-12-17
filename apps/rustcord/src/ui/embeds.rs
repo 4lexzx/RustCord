@@ -13,6 +13,7 @@
 //!   press play; Spotify and Apple Music links get their players too.
 
 use super::chat::{fit, spoiler_colors, UiAction};
+use super::gif_star::StarGif;
 use super::sensitive::Cover;
 use crate::app::RustCord;
 use crate::style::{bold_font, icon, icon_font, overlay};
@@ -402,11 +403,13 @@ impl RustCord {
             };
             let r = ui.add(egui::Image::new(url).fit_to_exact_size(vec2(w, h)).rounding(8.0).sense(Sense::click()));
             super::note_media(ui, &r, &e.gif_url().unwrap_or_else(|| still.clone()), e.url.as_deref().unwrap_or(&media.url));
+            let (rect, id) = (r.rect, r.id);
             if r.on_hover_cursor(CursorIcon::PointingHand).clicked() {
                 let image = e.gif_url().unwrap_or_else(|| still.clone());
                 let link = e.url.clone().unwrap_or_else(|| media.url.clone());
                 actions.push(UiAction::View(crate::features::MediaView { image, video, link, size: Some((dw, dh)), file: None }));
             }
+            self.gif_star(ui, rect, id, || StarGif::of_gifv(e, parts.image), actions);
             return;
         }
         if parts.video.is_some() {
@@ -424,9 +427,11 @@ impl RustCord {
         let shown = media_sized(ui, img, w, h);
         let r = super::media_image(ui, super::anim(&shown), vec2(w, h), rounding, img.placeholder.as_deref());
         super::note_media(ui, &r, &url, &img.url);
+        let (rect, id) = (r.rect, r.id);
         if r.on_hover_cursor(CursorIcon::PointingHand).clicked() {
             actions.push(UiAction::View(crate::features::MediaView { image: url, video: None, link: img.url.clone(), size: Some((dw, dh)), file: None }));
         }
+        self.gif_star(ui, rect, id, || StarGif::of_picture(img), actions);
     }
 
     /// An embed's video: RustCord's player when Discord proxies the file,
@@ -759,7 +764,7 @@ impl RustCord {
         // client theme; 4 px corners.
         let outline = Stroke::new(1.0_f32, t.border_subtle);
         let frame = Frame::none()
-            .fill(if t.layered() { t.bg_hover } else { t.surface_high })
+            .fill(t.card.unwrap_or(if t.layered() { t.bg_hover } else { t.surface_high }))
             .stroke(outline)
             .rounding(4.0)
             // Discord: 2 px of grid padding (+1 border) above the first part's 8 px margin.
@@ -1078,9 +1083,11 @@ impl RustCord {
             super::paint_cover(ui, r, &super::anim(&shown), rounding);
             let resp = ui.interact(r, ui.id().with(("gallery", i, &img.url)), Sense::click());
             super::note_media(ui, &resp, &url, &img.url);
+            let id = resp.id;
             if resp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
                 actions.push(UiAction::View(crate::features::MediaView { image: url, video: None, link: img.url.clone(), size: Some(dims(img, (400.0, 300.0))), file: None }));
             }
+            self.gif_star(ui, r, id, || StarGif::of_picture(img), actions);
             self.sensitive_eye(ui, r, &sens, actions);
         }
     }
@@ -1219,7 +1226,7 @@ impl RustCord {
                 let items: Vec<EmbedMedia> = c
                     .items
                     .iter()
-                    .map(|i| EmbedMedia { url: i.media.url.clone(), proxy_url: i.media.proxy_url.clone(), width: i.media.width, height: i.media.height, placeholder: None })
+                    .map(|i| EmbedMedia { url: i.media.url.clone(), proxy_url: i.media.proxy_url.clone(), width: i.media.width, height: i.media.height, placeholder: None, flags: 0 })
                     .collect();
                 let mask = self.sensitive_mask(m);
                 let covers: Vec<Cover> = c.items.iter().map(|i| self.component_cover(m, &i.media, mask)).collect();

@@ -175,6 +175,9 @@ pub struct GoLiveUi {
     /// Discord's grid view: no stage, every tile the same size, the streams
     /// you watch playing in theirs.
     pub stream_grid: bool,
+    /// Your own stream on the stage (its tile clicked, as in Discord). It
+    /// shares the stage, and its full screen, with a focused camera.
+    pub own_stage: bool,
     /// Go Live waits for the desktop's own screen picker.
     pub picking: Option<Picking>,
     /// The call's "Show New Message Previews".
@@ -554,6 +557,7 @@ impl RustCord {
         let key = stream_key(guild, channel, me);
         log::info!("go live: requesting {key}");
         self.backend.send(Command::StreamCreate { guild, channel });
+        self.golive_ui.own_stage = false;
         self.go_live = Some(GoLive {
             key,
             channel,
@@ -1008,6 +1012,18 @@ impl RustCord {
             self.golive_ui.focused = streamer;
             // The stage holds one picture: the stream takes it from a camera.
             self.camera.focused = None;
+            self.golive_ui.own_stage = false;
+        }
+    }
+
+    /// Your own stream onto the stage, big (clicking its tile, as in Discord),
+    /// or back off it. Double-click it there for full screen.
+    pub fn focus_own_stream(&mut self) {
+        self.golive_ui.own_stage = !self.golive_ui.own_stage && self.go_live.is_some();
+        if self.golive_ui.own_stage {
+            // The stage holds one picture; a stream you watch plays on in its tile.
+            self.camera.focused = None;
+            self.golive_ui.stream_grid = true;
         }
     }
 

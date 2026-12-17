@@ -506,7 +506,7 @@ impl RustCord {
                 if let Some(w) = self.badge_window.as_mut() {
                     (w.saving, w.reordered) = (false, false);
                 }
-                self.toast(crate::i18n::tr("Badges saved."), false);
+                self.toast_success(crate::i18n::tr("Badges saved."));
             }
             Some(Err(e)) => {
                 // (The changes stay, to be saved again.)
