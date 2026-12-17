@@ -1326,6 +1326,9 @@ pub struct EmbedMedia {
     pub height: Option<u32>,
     /// Discord's tiny blurred preview (a base64 ThumbHash).
     pub placeholder: Option<String>,
+    /// Discord's embed media flags (32: an animated picture).
+    #[serde(deserialize_with = "null_default")]
+    pub flags: u64,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
@@ -1928,6 +1931,30 @@ pub struct Upload {
 pub enum UploadData {
     Memory(std::sync::Arc<[u8]>),
     Disk(std::path::PathBuf),
+    /// A file RustCord made for the upload (a compressed copy), deleted once
+    /// the message box and any retry of the message let go of it.
+    Temporary(std::sync::Arc<TempFile>),
+}
+
+/// A file that is deleted when this is dropped.
+#[derive(Debug)]
+pub struct TempFile(std::path::PathBuf);
+
+impl TempFile {
+    /// Takes charge of the file at `path`: it goes when this does.
+    pub fn new(path: std::path::PathBuf) -> Self {
+        Self(path)
+    }
+
+    pub fn path(&self) -> &std::path::Path {
+        &self.0
+    }
+}
+
+impl Drop for TempFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
 }
 
 impl Upload {
@@ -1936,6 +1963,7 @@ impl Upload {
         match &self.data {
             UploadData::Memory(b) => Ok(b.clone()),
             UploadData::Disk(p) => std::fs::read(p).map(Into::into),
+            UploadData::Temporary(f) => std::fs::read(f.path()).map(Into::into),
         }
     }
 }
@@ -1970,6 +1998,18 @@ pub struct OutgoingMessage {
     pub activity: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub application_id: Option<Id>,
+    /// Set on a voice message: the length and waveform Discord shows for its one audio
+    /// file, sent with that file's `attachments` entry.
+    #[serde(skip)]
+    pub voice: Option<VoiceMessageMeta>,
+}
+
+/// What a voice message says about its recording, besides the file itself.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct VoiceMessageMeta {
+    pub duration_secs: f64,
+    /// Base64 of up to 256 loudness bytes, 0 (silent) to 255.
+    pub waveform: String,
 }
 
 /// A solved captcha, sent back with the request that Discord challenged.

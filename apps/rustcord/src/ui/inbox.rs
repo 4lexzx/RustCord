@@ -436,7 +436,9 @@ impl RustCord {
                     self.saved.upsert(s);
                 }
                 let _ = (channel, message);
-                self.toast(crate::i18n::tr(if reminder { "Reminder added." } else { "Bookmark added. For your eyes only." }), false);
+                // Discord says so under the Inbox button, not in a toast.
+                let (text, icon) = if reminder { ("Reminder added.", super::toast::NoticeIcon::Clock) } else { ("Bookmark added. For your eyes only.", super::toast::NoticeIcon::Bookmark) };
+                self.inbox_notice(crate::i18n::tr(text), icon);
             } else if body["code"].as_u64() == Some(crate::saved::TOO_MANY_SAVED_MESSAGES) {
                 self.saved_limit = Some(reminder);
             } else {
@@ -448,7 +450,8 @@ impl RustCord {
             match result {
                 Ok(_) => {
                     self.saved.remove(channel, message);
-                    self.toast(crate::i18n::tr(if reminder { "Reminder removed." } else { "Bookmark removed." }), false);
+                    let (text, icon) = if reminder { ("Reminder removed.", super::toast::NoticeIcon::Clock) } else { ("Bookmark removed.", super::toast::NoticeIcon::Bookmark) };
+                    self.inbox_notice(crate::i18n::tr(text), icon);
                 }
                 Err(e) => self.toast(e, true),
             }
@@ -470,9 +473,8 @@ impl RustCord {
                     if let Some(Some(Ok(list))) = self.inbox.as_mut().map(|ib| ib.scheduled.as_mut()) {
                         list.retain(|s| s.id != id);
                     }
-                    if cancel {
-                        self.toast(crate::i18n::tr("Successfully canceled the message."), false);
-                    }
+                    let text = if cancel { "Successfully canceled the message." } else { "Message sent." };
+                    self.inbox_notice(crate::i18n::tr(text), super::toast::NoticeIcon::Clock);
                 }
                 Err(e) => {
                     let what = if cancel { "Failed to cancel scheduled message. {error}" } else { "Failed to send scheduled message. {error}" };
@@ -490,9 +492,9 @@ impl RustCord {
                             *slot = new;
                         }
                     }
-                    self.toast(crate::i18n::tr("Scheduled message updated"), false);
+                    self.inbox_notice(crate::i18n::tr("Scheduled message updated"), super::toast::NoticeIcon::Clock);
                 }
-                Err(e) => self.toast(e, true),
+                Err(e) => self.toast(crate::i18n::trf("Failed to update message. {error}", &[("error", &e)]), true),
             }
             return;
         }

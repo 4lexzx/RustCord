@@ -506,8 +506,9 @@ Still stuck? [Report it](https://github.com/VRonGitHub/RustCord/issues/new?templ
 
 - Discord's Light, Ash, Dark and Onyx themes, your account's Nitro client theme, every Nitro
   gradient preset, and RGB, whose colours go round the hue wheel
-- UI Themes (Settings → Appearance): Classic, Discord's look, or macOS, with a see-through window
-  (Windows 11), a Dock-like server list and rounder controls
+- UI Themes (Settings → Appearance): Classic, Discord's look; macOS, with a see-through window
+  (Windows 11), a Dock-like server list and rounder controls; or Horizontal, with the server list
+  along the top, so the channels and chat get the full width
 - Discord's font (gg sans), icons and layout sizes, including a resizable sidebar
 - RustCord's menus and settings in all 32 of Discord's languages, following your account's
   language (Settings → Language & Time)
@@ -554,6 +555,7 @@ native hooks at the same points instead, and popular plugins are ported to them 
 | BetterGifPicker | BetterGifPicker | The GIF picker opens on your favourite GIFs instead of the trending page. |
 | ShowHiddenChannels | ShowHiddenChannels | Channels you can't see stay in the channel list with a lock; opening one shows a lock screen. Only what Discord already sent is used, nothing is fetched. |
 | FakeNitro | FakeNitro | Server emoji and stickers you can't use go out as links to their pictures (animated stickers as a GIF made on your PC; Lottie ones can't be faked), and such links are drawn as the real thing. Every Go Live resolution and frame rate can be picked; Discord still sets the bitrate. Others see links. |
+| CompressToFit | (none) | A file over your upload limit (10 MB without Nitro, more with Nitro or in a boosted server) is compressed on your PC to fit before it is sent, with a Cancel button: still pictures become JPEGs (transparent parts turn white) and, on Windows, videos become MP4s through Windows' own codecs. The file on disk stays as it is. |
 
 Plugins are switched on and configured in **⚙ → Rencord Plugins**, which has a search box.
 MessageLogger and ClearURLs start on; the rest start off. A plugin that crashes is turned off

@@ -96,13 +96,15 @@ pub struct Fields<'a> {
 }
 
 impl<'a> Fields<'a> {
+    /// (Searched as shown: the description and settings in RustCord's
+    /// language where they're translated, the name as it is.)
     pub fn of(e: &'a Entry) -> Self {
         Fields {
             name: e.meta.name,
             vencord: e.meta.vencord_equivalent,
             authors: e.meta.authors,
-            description: e.meta.description,
-            settings: e.settings.defs().iter().map(|d| (d.label, d.description)).collect(),
+            description: crate::i18n::tr(e.meta.description),
+            settings: e.settings.defs().iter().map(|d| (crate::i18n::tr(d.label), crate::i18n::tr(d.description))).collect(),
         }
     }
 }

@@ -179,6 +179,9 @@ pub struct ComposeTools {
     pub frecency_at: Option<std::time::Instant>,
     /// A favourites change waiting for Discord, and whether it was already retried.
     pub frecency_patch: Option<(crate::ui::expression_favorites::FavEdit, bool)>,
+    /// A GIF's star clicked while the favourites were loading or being
+    /// saved (the GIF, and whether to add it): made once they're in.
+    pub gif_waiting: Option<(discord::settings_proto::FavoriteGif, bool)>,
     /// Emoji uses Discord hasn't been told about yet (see `emoji_frecency`),
     /// when to tell it, and how many the request on its way carries.
     pub emoji_pending: Vec<crate::ui::emoji_frecency::PendingUse>,
@@ -681,7 +684,8 @@ pub struct LocalPrefs {
     pub debug_logging: bool,
     /// List rows (channels, DMs, members): 0 compact, 1 default, 2 spacious.
     pub ui_density: u8,
-    /// How long RustCord's pop-up messages stay, in seconds (5 by default).
+    /// How long toasts stay at least, in seconds: 3 to 20, 3 by default, as
+    /// Discord's Accessibility setting (older settings' 30 and 60 count as 20).
     pub toast_seconds: u32,
     /// Settings → Experimental.
     pub experiments: Experiments,
@@ -717,7 +721,9 @@ pub struct Experiments {
     pub spam_warnings: bool,
     /// Record every request RustCord sends (the Request Log window).
     pub request_log: bool,
-    /// The Spotify controller above the user panel.
+    /// The Spotify controller, from when it was an experiment: switched on
+    /// then, the SpotifyControls plugin is switched on in its place once
+    /// (see `RustCord::new`), and this goes back to false.
     pub spotify_player: bool,
     /// Send your emoji use to Discord (Frequently Used, as in Discord's apps).
     #[serde(default)]
@@ -827,7 +833,7 @@ impl Default for LocalPrefs {
             legacy_chat_input: false,
             debug_logging: false,
             ui_density: 1,
-            toast_seconds: 5,
+            toast_seconds: crate::ui::toast::DEFAULT_SECONDS,
             animate_stickers: 0,
             experiments: Experiments::default(),
             trusted_domains: Vec::new(),
@@ -1086,6 +1092,11 @@ impl RustCord {
     /// FakeNitro's settings, while it's on.
     pub fn fake_nitro(&self) -> Option<rencord::plugins::fake_nitro::Options> {
         self.rencord.enabled(rencord::plugins::fake_nitro::ID).map(|p| rencord::plugins::fake_nitro::Options::new(&p.settings))
+    }
+
+    /// MicSoundboard's settings, while it's on.
+    pub fn mic_soundboard(&self) -> Option<rencord::plugins::mic_soundboard::Options> {
+        self.rencord.enabled(rencord::plugins::mic_soundboard::ID).map(|p| rencord::plugins::mic_soundboard::Options::new(&p.settings))
     }
 
     /// Whether the server emoji `id` can be used in `channel`. An emoji not
@@ -1478,7 +1489,7 @@ impl RustCord {
                 self.backend.send(Command::Send(note));
             }
         }
-        self.toast(crate::i18n::trf("Forwarded to {name}", &[("name", &self.destination_name(target))]), false);
+        self.toast_success(crate::i18n::tr("Message forwarded!"));
     }
 
     pub fn destination_name(&self, channel: Id) -> String {
@@ -1755,8 +1766,8 @@ impl RustCord {
 
     pub fn copy_link(&mut self, channel: Id, msg: Id) {
         if let Some(m) = self.store.message(channel, msg) {
+            // (Without a toast, as on Discord.)
             self.ctx.copy_text(m.link());
-            self.toast(crate::i18n::tr("Message link copied."), false);
         }
     }
 
@@ -1857,7 +1868,7 @@ impl RustCord {
         #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
         {
             let _ = text;
-            self.toast(crate::i18n::tr("Speak Message isn't available on this system yet."), false);
+            self.toast(crate::i18n::tr("Speak Message isn't available on this system yet."), true);
         }
     }
 

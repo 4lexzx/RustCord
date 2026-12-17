@@ -790,7 +790,6 @@ impl RustCord {
                     if let Some(c) = self.current_channel.and_then(|c| self.store.channels.get(&c)) {
                         let g = c.guild_id.map_or_else(|| "@me".to_string(), |g| g.to_string());
                         ctx.copy_text(format!("https://discord.com/channels/{g}/{}", c.id));
-                        self.toast(crate::i18n::tr("Link copied."), false);
                     }
                 }
                 Action::CreateServer => {
