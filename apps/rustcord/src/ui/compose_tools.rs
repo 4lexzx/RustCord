@@ -1575,6 +1575,11 @@ impl RustCord {
                 self.backend.send(crate::backend::Command::SpotifyPlaylists);
             }
         }
+        // Escape closed the list for the text it had then; once the draft
+        // changes (deleted, or retyped after clearing), it opens again.
+        if self.compose.apps_dismissed.as_ref().is_some_and(|(c, d)| *c == ch && *d != draft) {
+            self.compose.apps_dismissed = None;
+        }
         let open = self.slash_listing(&draft);
         if !open || self.compose.apps_dismissed.as_ref().is_some_and(|(c, d)| *c == ch && *d == draft) {
             self.compose.apps_nav = 0;
