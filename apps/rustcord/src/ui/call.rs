@@ -105,16 +105,17 @@ enum TileClick {
     /// A stream you watch goes onto the stage.
     Stage,
     Watch,
+    /// Your own stream onto the stage, or back off it.
+    OwnStream,
     Camera,
     Profile,
-    Nothing,
 }
 
 fn tile_click(screen: bool, watched: bool, me: bool, picture: bool) -> TileClick {
     match screen {
         true if watched => TileClick::Stage,
         true if !me => TileClick::Watch,
-        true => TileClick::Nothing,
+        true => TileClick::OwnStream,
         false if picture => TileClick::Camera,
         false => TileClick::Profile,
     }
@@ -645,6 +646,7 @@ impl RustCord {
             match tile_click(tile.screen, watched.iter().any(|(s, _)| *s == tile.id), tile.me, tile.preview.is_some()) {
                 TileClick::Stage => self.focus_stream(Some(tile.id)),
                 TileClick::Watch => self.watch_from_list(tile.id, channel),
+                TileClick::OwnStream => self.focus_own_stream(),
                 // A camera: onto the stage, as in Discord (its menu still has Profile).
                 TileClick::Camera => self.focus_camera(tile.id),
                 TileClick::Profile => {
@@ -652,7 +654,6 @@ impl RustCord {
                         self.open_profile(user, gid, at + vec2(12.0, -60.0));
                     }
                 }
-                TileClick::Nothing => {}
             }
         }
         if alone && can_invite {
@@ -972,8 +973,8 @@ impl RustCord {
                 }
             }
         }
-        if self.camera.focused.is_some() {
-            // A camera on the stage: full screen, and back to the grid.
+        if self.camera.focused.is_some() || self.golive_ui.own_stage {
+            // A camera or your own stream on the stage: full screen, and back to the grid.
             let full = Rect::from_center_size(pos2(bar.right() - 34.0, cy), vec2(40.0, 40.0));
             let on = self.camera.fullscreen;
             let (glyph, tip) = if on { (crate::golive::EXIT_FULLSCREEN, "Exit Full Screen") } else { (crate::golive::FULLSCREEN, "Full Screen") };
@@ -983,6 +984,7 @@ impl RustCord {
             let lay = Rect::from_center_size(pos2(bar.right() - 80.0, cy), vec2(40.0, 40.0));
             if round_button(ui, lay, egui::Id::new("call_camera_grid"), Color32::TRANSPARENT, overlay(0.16), "", 17.0, t.header_primary, "Grid View").clicked() {
                 self.camera.focused = None;
+                self.golive_ui.own_stage = false;
             }
             let icon = super::add_server::tinted_svg("grid-square", include_bytes!("../../assets/call/grid-square.svg"), t.header_primary);
             egui::Image::new(icon).fit_to_exact_size(vec2(20.0, 20.0)).paint_at(ui, Rect::from_center_size(lay.center(), vec2(20.0, 20.0)));
@@ -1287,7 +1289,7 @@ mod tests {
 
     #[test]
     fn camera_and_stream_tiles_click_apart() {
-        use TileClick::{Camera, Nothing, Profile, Stage, Watch};
+        use TileClick::{Camera, OwnStream, Profile, Stage, Watch};
         // (stream tile, watched, yours, has a picture)
         assert_eq!(tile_click(false, true, false, true), Camera, "their camera, while you watch their stream");
         assert_eq!(tile_click(false, false, false, true), Camera, "their camera, while they're live");
@@ -1295,7 +1297,7 @@ mod tests {
         assert_eq!(tile_click(false, false, false, false), Profile);
         assert_eq!(tile_click(true, true, false, true), Stage);
         assert_eq!(tile_click(true, false, false, false), Watch);
-        assert_eq!(tile_click(true, false, true, true), Nothing);
+        assert_eq!(tile_click(true, false, true, true), OwnStream, "your own stream goes onto the stage");
     }
 
     #[test]
