@@ -2473,13 +2473,13 @@ pub fn paint_status_dot(ui: &Ui, center: egui::Pos2, r: f32, status: &str, ring:
     let p = ui.painter();
     let c = status_color(status);
     if status == "mobile" {
-        // taller than the dot, bottom aligned with where the dot would be
+        // Taller than the dot, bottom-aligned with where the dot would be.
         let w = r * 1.6;
         let h = r * 2.8;
         let body = Rect::from_min_max(pos2(center.x - w / 2.0, center.y + r - h), pos2(center.x + w / 2.0, center.y + r));
         p.rect_filled(body.expand(2.5), w * 0.4, ring);
         p.rect_filled(body, w * 0.25, c);
-        // screen cutout, scaled off the body so it stays proportional
+        // screen cutout, scaled off the body so it stays proportional (yummers)
         let screen = Rect::from_min_size(pos2(body.left() + w * 0.125, body.top() + h * 0.1667), vec2(w * 0.75, h * 0.5));
         p.rect_filled(screen, 0.0, ring);
         // home button dot
