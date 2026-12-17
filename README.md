@@ -477,6 +477,10 @@ Still stuck? [Report it](https://github.com/VRonGitHub/RustCord/issues/new?templ
   as far as your Nitro or the server's boosts allow, with audio
   (Windows 10 version 2004 or newer, or Linux with PulseAudio or PipeWire); watch other people's
   streams, up to four at once, each playing in its tile, or one on the stage with the call below it
+- Games in exclusive fullscreen stay live in your stream on Windows: where Windows 11 can't capture
+  such a game (Minecraft Java on an NVIDIA GPU with two screens, for one) and the stream freezes,
+  RustCord makes the game's window one pixel taller while you stream it (Voice & Video → Fix Frozen
+  Fullscreen Games)
 - Soundboard: every server's sounds and Discord's, and you hear the ones others play
 - Push to Talk, and Toggle Mute / Toggle Deafen keybinds that work in any app, also on Mouse 4,
   Mouse 5 or the middle button; an in-game voice overlay (both Windows)

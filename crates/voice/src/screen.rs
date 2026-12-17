@@ -576,6 +576,9 @@ struct Capturing {
     stopped: Arc<AtomicBool>,
     /// A picture the encoder has not taken yet; the capture skips pictures meanwhile.
     pending: Arc<AtomicBool>,
+    /// Windows: unfreezes a game whose exclusive fullscreen froze the picture.
+    #[cfg(target_os = "windows")]
+    fullscreen: Option<capture::Watch>,
     /// Dropping it ends the capture.
     _source: Box<dyn std::any::Any>,
 }
@@ -591,6 +594,8 @@ impl Capturing {
         let (recycle, recycled) = std::sync::mpsc::sync_channel::<Vec<u8>>(2);
         let stopped = Arc::new(AtomicBool::new(false));
         let pending = Arc::new(AtomicBool::new(false));
+        #[cfg(target_os = "windows")]
+        let mut fullscreen = None;
         let source: Box<dyn std::any::Any> = match settings.source {
             SourceId::Camera(id) => {
                 let _ = audio;
@@ -607,19 +612,23 @@ impl Capturing {
                 )?)
             }
             #[cfg(target_os = "windows")]
-            _ => Box::new(capture::Capture::start(
-                settings,
-                capture::Outputs {
-                    frames: frames_send,
-                    recycle: recycled,
-                    audio: audio.filter(|_| settings.audio),
-                    stop: stopped.clone(),
-                    ready: shared.ready.clone(),
-                    audio_epoch: shared.audio_epoch.clone(),
-                    pending: pending.clone(),
-                    cancel: shared.stop.clone(),
-                },
-            )?),
+            _ => {
+                let mut capture = capture::Capture::start(
+                    settings,
+                    capture::Outputs {
+                        frames: frames_send,
+                        recycle: recycled,
+                        audio: audio.filter(|_| settings.audio),
+                        stop: stopped.clone(),
+                        ready: shared.ready.clone(),
+                        audio_epoch: shared.audio_epoch.clone(),
+                        pending: pending.clone(),
+                        cancel: shared.stop.clone(),
+                    },
+                )?;
+                fullscreen = capture.take_watch();
+                Box::new(capture)
+            }
             #[cfg(not(target_os = "windows"))]
             _ => {
                 let _ = audio;
@@ -631,6 +640,8 @@ impl Capturing {
             recycle,
             stopped,
             pending,
+            #[cfg(target_os = "windows")]
+            fullscreen,
             _source: source,
         })
     }
@@ -778,6 +789,10 @@ fn encode_loop(
         };
         if stop.load(Ordering::Acquire) || send.is_closed() {
             break;
+        }
+        #[cfg(target_os = "windows")]
+        if let Some(watch) = &mut capture.fullscreen {
+            watch.tick();
         }
         let now = Instant::now();
         let fresh = frame.is_some();

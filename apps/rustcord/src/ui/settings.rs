@@ -3900,6 +3900,17 @@ impl RustCord {
             self.voice_ui.prefs.hide_stream_info = !on;
             self.voice_ui.changed();
         }
+        #[cfg(windows)]
+        if let Some(on) = toggle_row(
+            ui,
+            t,
+            "Fix Frozen Fullscreen Games",
+            "On some PCs, Windows can't capture a game in exclusive fullscreen, and your stream freezes. RustCord then makes the game's window one pixel taller while you stream it, so Windows can capture it. This can cost the game a little performance.",
+            self.voice_ui.prefs.fullscreen_fix,
+        ) {
+            self.voice_ui.prefs.fullscreen_fix = on;
+            self.voice_ui.changed();
+        }
 
         section(ui, t, 3, "Sounds");
         if let Some(on) = toggle_row(ui, t, "Voice chimes", "A short chime when you mute, unmute, deafen, undeafen, join or leave a call, and when someone joins or leaves yours", self.voice_ui.prefs.sounds) {
