@@ -196,12 +196,12 @@ mod tests {
     #[test]
     fn a_player_read_again_at_the_same_place_is_no_change() {
         let p = Player { title: "A".into(), position_ms: Some(10_000), duration_ms: Some(60_000), at_ms: 1_000, playing: true, ..Default::default() };
-        let again = Player { position_ms: Some(13_000), at_ms: 4_000, ..p.clone() };
-        assert!(same(&[p.clone()], &[again], 5_000), "playing on");
+        let one = std::slice::from_ref(&p);
+        assert!(same(one, &[Player { position_ms: Some(13_000), at_ms: 4_000, ..p.clone() }], 5_000), "playing on");
         let paused = Player { playing: false, ..p.clone() };
-        assert!(same(&[paused.clone()], &[Player { at_ms: 9_000, ..paused.clone() }], 9_000), "paused, read again");
-        assert!(!same(&[p.clone()], &[Player { position_ms: Some(40_000), ..p.clone() }], 5_000), "a seek");
-        assert!(!same(&[p.clone()], &[Player { title: "B".into(), ..p.clone() }], 5_000));
-        assert!(!same(&[p.clone()], &[], 5_000));
+        assert!(same(std::slice::from_ref(&paused), &[Player { at_ms: 9_000, ..paused.clone() }], 9_000), "paused, read again");
+        assert!(!same(one, &[Player { position_ms: Some(40_000), ..p.clone() }], 5_000), "a seek");
+        assert!(!same(one, &[Player { title: "B".into(), ..p.clone() }], 5_000));
+        assert!(!same(one, &[], 5_000));
     }
 }
