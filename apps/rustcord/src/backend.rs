@@ -185,9 +185,10 @@ pub enum Command {
     /// Look at what your Spotify is playing and put it in (or take it out of) your
     /// presence. `share`: "Share your detected activities" is on.
     SpotifyPoll { share: bool, user: Id, fresh: bool },
-    /// Look at what SoundCloud plays in a browser and put it in (or take it
-    /// out of) your presence. `share`: sharing activity and the switch are on.
-    SoundCloudPoll { share: bool },
+    /// "Listening to SoundCloud" (`crate::soundcloud`): `share` is whether
+    /// to (online, sharing activity, the switch on). Sent when that changes
+    /// and after each new session; the system says when the song changes.
+    SoundCloud { share: bool },
     /// Turn the camera on (this device id; "" = the first camera) or off, in the running call.
     Camera(Option<String>),
     /// Send a raw gateway payload (e.g. op 31, the soundboard sounds request).
@@ -917,9 +918,9 @@ async fn run(mut rx: UnboundedReceiver<Command>, base: Emitter) {
     let spotify_now: std::sync::Arc<std::sync::Mutex<Option<serde_json::Value>>> = Default::default();
     let spotify_token: std::sync::Arc<std::sync::Mutex<Option<(Option<String>, std::time::Instant)>>> = Default::default();
     let spotify_busy = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    // "Listening to SoundCloud": which browser plays it, and whether a look is under way.
-    let soundcloud = std::sync::Arc::new(std::sync::Mutex::new(crate::soundcloud::Recognizer::default()));
-    let soundcloud_busy = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    // "Listening to SoundCloud": a task of its own, told whether to share.
+    let (soundcloud, soundcloud_rx) = unbounded_channel();
+    tokio::spawn(crate::soundcloud::run(soundcloud_rx, presence.clone()));
     // Bumped by every login: a look started under the last account doesn't
     // put its token or its track into the next one's.
     let spotify_login = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
@@ -1461,25 +1462,8 @@ async fn run(mut rx: UnboundedReceiver<Command>, base: Emitter) {
                     em.emit(Event::Camera(Ok(None)));
                 }
             }
-            Command::SoundCloudPoll { share } => {
-                use std::sync::atomic::Ordering::SeqCst;
-                if soundcloud_busy.swap(true, SeqCst) {
-                    continue;
-                }
-                let (presence, recognizer, busy) = (presence.clone(), soundcloud.clone(), soundcloud_busy.clone());
-                // (Windows' media calls wait on the player: off the async threads.)
-                tokio::task::spawn_blocking(move || {
-                    let now = share.then(crate::soundcloud::look_around).and_then(|(sessions, windows)| {
-                        let now_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
-                        let mut r = recognizer.lock().ok()?;
-                        let (s, since) = r.look(&sessions, &windows, std::time::Instant::now(), now_ms, |s| crate::soundcloud::square_cover(&s.source))?;
-                        Some(crate::soundcloud::activity(&s, since, now_ms))
-                    });
-                    if let Ok(mut p) = presence.lock() {
-                        p.set_soundcloud(now);
-                    }
-                    busy.store(false, SeqCst);
-                });
+            Command::SoundCloud { share } => {
+                let _ = soundcloud.send(crate::soundcloud::Msg::Share { on: share, http: http.clone() });
             }
             Command::SpotifyPoll { share, user, fresh } => {
                 use std::sync::atomic::Ordering::SeqCst;

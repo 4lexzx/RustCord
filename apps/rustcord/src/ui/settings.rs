@@ -3028,13 +3028,10 @@ impl RustCord {
             note(ui, t, &crate::i18n::trf("Rich Presence now: {names}", &[("names", &names.join(", "))]));
         }
         self.sync_rpc_presence();
-        // (RustCord's own: Windows tells which song a browser plays.)
-        if cfg!(windows) {
-            if let Some(on) = toggle_row(ui, t, "Share what I play on SoundCloud", "Shows the song you play on SoundCloud in your browser as \"Listening to SoundCloud\", like Spotify's.", self.prefs.soundcloud_status) {
-                self.prefs.soundcloud_status = on;
-                self.save_prefs();
-                self.soundcloud_at = None;
-            }
+        // (RustCord's own: the system tells which song a browser plays.)
+        if let Some(on) = toggle_row(ui, t, "Share what I play on SoundCloud", "Shows the song you play on SoundCloud in your browser as \"Listening to SoundCloud\", like Spotify's. To find its cover and page, RustCord asks SoundCloud about the track (its title and artist).", self.prefs.soundcloud_status) {
+            self.prefs.soundcloud_status = on;
+            self.save_prefs();
         }
         self.proto_toggle(ui, t, &[7, 25], "Share when I come online", "Allow friends to receive a push notification when you come online.", false, true, true);
         self.proto_toggle(ui, t, &[7, 26], "Share when I start streaming", "Allow members that you interact with the most to get a notification when you start streaming in small servers.", false, true, true);

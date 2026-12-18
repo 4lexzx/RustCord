@@ -631,8 +631,9 @@ pub struct RustCord {
     pub spotify_at: Option<Instant>,
     /// The gateway session is new: what Spotify plays must be sent even if unchanged.
     pub spotify_fresh: bool,
-    /// When SoundCloud was last looked for (for "Listening to SoundCloud").
-    pub soundcloud_at: Option<Instant>,
+    /// What the backend was last told about "Listening to SoundCloud" (None:
+    /// to be told again, as after a new session).
+    pub soundcloud_sent: Option<bool>,
     /// First message of each message request.
     pub request_previews: HashMap<Id, Message>,
     pub add_friend_input: String,
@@ -1094,7 +1095,7 @@ impl RustCord {
             games: Default::default(),
             spotify_at: None,
             spotify_fresh: false,
-            soundcloud_at: None,
+            soundcloud_sent: None,
             registry: HashMap::new(),
             registry_wanted: Default::default(),
             registry_asked: HashMap::new(),
@@ -2497,6 +2498,7 @@ impl RustCord {
                 // (A new session starts with a bare presence: Spotify is told again.)
                 self.spotify_fresh = true;
                 self.spotify_at = None;
+                self.soundcloud_sent = None;
                 self.sync_rpc_presence();
                 let still_exists = self.current_channel.is_some_and(|c| self.store.channels.contains_key(&c));
                 if crate::diagnostics::dev_var("RUSTCORD_DEV_VIEW").as_deref() == Ok("home") && self.current_channel.is_none() {

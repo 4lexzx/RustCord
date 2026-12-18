@@ -38,7 +38,7 @@ impl Watcher {
         use windows::Storage::Streams::DataReader;
         let manager = Manager::RequestAsync().ok()?.get().ok()?;
         let list = manager.GetSessions().ok()?;
-        let session = (0..list.Size().ok()?).filter_map(|i| list.GetAt(i).ok()).find(|s| s.SourceAppUserModelId().is_ok_and(|id| id.to_string() == player))?;
+        let session = (0..list.Size().ok()?).filter_map(|i| list.GetAt(i).ok()).find(|s| s.SourceAppUserModelId().is_ok_and(|id| id == player))?;
         let stream = session.TryGetMediaPropertiesAsync().ok()?.get().ok()?.Thumbnail().ok()?.OpenReadAsync().ok()?.get().ok()?;
         let size = usize::try_from(stream.Size().ok()?).ok()?;
         if size == 0 || size > crate::MAX_COVER {

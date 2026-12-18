@@ -334,7 +334,7 @@ impl RustCord {
     /// "⊕ Save on Spotify" from `left_center`; whether it was clicked.
     fn save_button(&self, ui: &Ui, painter: &egui::Painter, left_center: Pos2, key: crate::embed_view::Key, c: &Colors) -> bool {
         add_icon(painter, left_center + vec2(12.0, 0.0), 9.5, c.text);
-        let w = line(ui, painter, left_center + vec2(36.0, 0.0), &crate::i18n::tr("Save on Spotify"), FontId::proportional(14.0), c.text, 200.0);
+        let w = line(ui, painter, left_center + vec2(36.0, 0.0), crate::i18n::tr("Save on Spotify"), FontId::proportional(14.0), c.text, 200.0);
         let r = Rect::from_min_size(pos2(left_center.x, left_center.y - 12.0), vec2(36.0 + w, 24.0));
         ui.interact(r, ui.id().with(("spotify_save", key)), Sense::click()).on_hover_cursor(CursorIcon::PointingHand).clicked()
     }
