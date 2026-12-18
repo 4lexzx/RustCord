@@ -65,6 +65,7 @@ mod nitro_home;
 mod nitro_settings;
 mod nitro_subscriber;
 mod gradient;
+mod role_style;
 mod settings_icons;
 mod shortcuts;
 mod brand_icons;
@@ -2225,12 +2226,19 @@ fn along(stops: &[Color32], t: f32) -> Color32 {
 /// (the renderer's mask marker: u moved up by the font texture's width × 2).
 fn diagonal_gradient(painter: &egui::Painter, galley: &std::sync::Arc<egui::Galley>, stops: &[Color32]) -> std::sync::Arc<egui::Galley> {
     let size = galley.size();
+    mask_fill(painter, galley, |p| along(stops, ((to_right_bottom(p, size) - 0.1) / 0.8).clamp(0.0, 1.0)))
+}
+
+/// `galley` as a CSS `background-clip: text` mask: each glyph corner takes
+/// the fill's colour at that point (`fill_at`, in the galley's own
+/// coordinates), which the GPU blends across the letter, and the letters
+/// carry the renderer's mask marker (see [`diagonal_gradient`]).
+pub(crate) fn mask_fill(painter: &egui::Painter, galley: &std::sync::Arc<egui::Galley>, fill_at: impl Fn(egui::Pos2) -> Color32) -> std::sync::Arc<egui::Galley> {
     let mask_shift = 2.0 * painter.ctx().fonts(|f| f.font_image_size())[0] as f32;
     let mut out = (**galley).clone();
     for row in &mut out.rows {
         for v in &mut row.visuals.mesh.vertices {
-            let t = to_right_bottom(v.pos, size);
-            v.color = along(stops, ((t - 0.1) / 0.8).clamp(0.0, 1.0));
+            v.color = fill_at(v.pos);
             v.uv.x += mask_shift;
             v.uv.y = -v.uv.y.abs();
         }

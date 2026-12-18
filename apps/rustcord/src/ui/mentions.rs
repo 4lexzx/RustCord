@@ -139,7 +139,8 @@ pub(crate) fn user_tag(u: &User) -> String {
 
 enum Entry {
     User { user: User, nick: Option<String> },
-    Role { name: String, color: u32 },
+    /// `gradient`: its gradient colours, in servers that show them.
+    Role { name: String, color: u32, gradient: Option<discord::model::RoleColors> },
     Everyone,
     Here,
     Channel { name: String, kind: u8, category: Option<String> },
@@ -463,7 +464,8 @@ impl RustCord {
                 .filter_map(|r| Some((rank(&[r.name.as_str()])?, r)))
                 .collect();
             roles.sort_by_key(|(rank, r)| (*rank, -r.position));
-            out.extend(roles.into_iter().take(MAX_ROLES).map(|(_, r)| Entry::Role { name: r.name.clone(), color: r.color }));
+            let styles = g.guild.has_feature("ENHANCED_ROLE_COLORS");
+            out.extend(roles.into_iter().take(MAX_ROLES).map(|(_, r)| Entry::Role { name: r.name.clone(), color: r.color, gradient: r.gradient().filter(|_| styles) }));
         }
         out
     }
@@ -774,7 +776,7 @@ impl RustCord {
                             paint_avatar(ui, av, user.avatar_url(64), shown);
                             (av.right() + 8.0, shown.to_string(), t.header_primary, user_tag(user))
                         }
-                        Entry::Role { name, color } => {
+                        Entry::Role { name, color, .. } => {
                             let c = if *color == 0 { t.header_primary } else { Color32::from_rgb((*color >> 16) as u8, (*color >> 8) as u8, *color as u8) };
                             (row.left() + 8.0, format!("@{name}"), c, crate::i18n::tr("Notify users with this role who have permission to view this channel.").to_string())
                         }
@@ -797,7 +799,12 @@ impl RustCord {
                             (ic.right() + 8.0, format!(":{name}:"), t.header_primary, from.clone().unwrap_or_default())
                         }
                     };
-                    let name_r = rp.text(pos2(name_x, mid), Align2::LEFT_CENTER, name, FontId::proportional(16.0), name_color);
+                    // (A role with gradient colours shows them, as in Discord's list.)
+                    let gradient = match e {
+                        Entry::Role { gradient: Some(c), .. } => super::role_style::RoleGradient::new(*c, t.light),
+                        _ => None,
+                    };
+                    let name_r = super::role_style::paint_text(&rp, pos2(name_x, mid), Align2::LEFT_CENTER, name, FontId::proportional(16.0), name_color, gradient, false);
                     let detail_clip = Rect::from_min_max(pos2(name_r.right() + 16.0, row.top()), row.max);
                     p.with_clip_rect(detail_clip).text(pos2(row.right() - 8.0, mid), Align2::RIGHT_CENTER, detail, small.clone(), t.header_secondary);
                     if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {

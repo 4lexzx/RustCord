@@ -140,7 +140,13 @@ impl RustCord {
                         let y = if sub.is_some() { inner.center().y - 8.0 } else { inner.center().y };
                         let galley = painter.layout_no_wrap(name, font, color);
                         let name_w = galley.size().x;
-                        painter.galley(pos2(av.right() + 12.0, y - galley.size().y / 2.0), galley, color);
+                        let name_pos = pos2(av.right() + 12.0, y - galley.size().y / 2.0);
+                        // A gradient role colour slides and glows while the row is hovered, as in Discord.
+                        let gradient = if super::ROLE_COLORS.load(std::sync::atomic::Ordering::Relaxed) == 0 { self.store.role_gradient(Some(gid), member_roles) } else { None };
+                        match gradient.and_then(|c| super::role_style::RoleGradient::new(c, t.light)) {
+                            Some(g) => super::role_style::paint(&painter, name_pos, &galley, g, resp.hovered(), resp.hovered()),
+                            None => painter.galley(name_pos, galley, color),
+                        }
                         if !dim {
                             let shapes = super::nameplate_shapes(ui, inner, 6.0, user, super::Plate::MemberList, resp.hovered(), false, Some(av.right() + 12.0 + name_w));
                             ui.painter().set(plate_slot, egui::Shape::Vec(shapes));
@@ -586,7 +592,7 @@ impl RustCord {
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 6.0;
                             let name_font = self.author_font(m, crate::style::medium(16.0));
-                            ui.label(RichText::new(self.author_name(m)).font(name_font).color(self.name_color(m)));
+                            self.name_label(ui, m, egui::Label::new(RichText::new(self.author_name(m)).font(name_font).color(self.name_color(m))), None);
                             if let Some((tag, badge)) = m.author.server_tag() {
                                 if let (Some(pos), Some(guild)) = (self.tag_chip(ui, &tag, badge), m.author.server_tag_guild()) {
                                     actions.push(super::chat::UiAction::OpenTag { guild, pos });
@@ -621,7 +627,7 @@ impl RustCord {
             let plain = |ui: &mut Ui, s: &str| {
                 ui.label(RichText::new(s).size(16.0).color(t.text_muted));
             };
-            ui.label(RichText::new(self.author_name(m)).font(self.author_font(m, crate::style::medium(16.0))).color(self.name_color(m)));
+            self.name_label(ui, m, egui::Label::new(RichText::new(self.author_name(m)).font(self.author_font(m, crate::style::medium(16.0))).color(self.name_color(m))), None);
             plain(ui, crate::i18n::tr(" pinned "));
             match m.message_reference.as_ref().and_then(|r| r.message_id) {
                 Some(pinned) => {

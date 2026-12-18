@@ -1488,7 +1488,7 @@ impl RustCord {
                 if start {
                     let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::hover());
                     let p = ui.painter_at(row);
-                    let name = p.text(pos2(row.left(), row.center().y), Align2::LEFT_CENTER, self.author_name(m), crate::style::medium(16.0), self.name_color(m));
+                    let name = super::role_style::paint_text(&p, pos2(row.left(), row.center().y), Align2::LEFT_CENTER, self.author_name(m), crate::style::medium(16.0), self.name_color(m), self.name_gradient(m), false);
                     p.text(pos2(name.right() + 4.0, row.center().y + 1.0), Align2::LEFT_CENTER, format_timestamp(&m.timestamp), crate::style::medium(12.0), t.text_muted);
                 }
                 if !m.content.is_empty() {

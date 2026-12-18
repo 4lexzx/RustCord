@@ -956,6 +956,21 @@ fn mention_chip(ui: &mut Ui, t: &crate::style::Theme, text: String, size: f32, r
 /// `interactive` off for mentions that do nothing when clicked (roles,
 /// @everyone): those don't light up or show a hand.
 fn mention_chip_with(ui: &mut Ui, t: &crate::style::Theme, glyph: Option<&str>, text: String, size: f32, role: Option<Color32>, interactive: bool) -> Response {
+    role_chip(ui, t, glyph, text, size, role, None, interactive)
+}
+
+/// Whether the pointer was over message `id` last frame (the row's size
+/// isn't known until it's laid out).
+fn message_hovered(ui: &Ui, id: Id) -> bool {
+    let frame = ui.ctx().cumulative_pass_nr();
+    ui.data(|d| d.get_temp::<(Id, u64)>(egui::Id::new("chat_hover_msg"))).is_some_and(|(hovered, f)| hovered == id && f + 2 >= frame)
+}
+
+/// [`mention_chip_with`], and a role's gradient colours over its text when
+/// it has them (Discord: tinted by the first colour, the name in the
+/// gradient, sliding while hovered).
+#[allow(clippy::too_many_arguments)]
+fn role_chip(ui: &mut Ui, t: &crate::style::Theme, glyph: Option<&str>, text: String, size: f32, role: Option<Color32>, gradient: Option<super::role_style::RoleGradient>, interactive: bool) -> Response {
     let fg = role.unwrap_or_else(|| t.brand_shade(if t.gradient.is_some() { Color32::from_rgb(187, 200, 255) } else { Color32::from_rgb(169, 187, 255) }));
     let font = crate::style::medium(size);
     let galley = ui.painter().layout_no_wrap(text.clone(), font.clone(), fg);
@@ -980,6 +995,9 @@ fn mention_chip_with(ui: &mut Ui, t: &crate::style::Theme, glyph: Option<&str>, 
     if let Some(g) = glyph {
         ui.painter().text(pos2(rect.left() + 2.0 + size / 2.0, rect.center().y), Align2::CENTER_CENTER, g, icon_font(size * 0.9), fg);
         super::paint_text_emoji(ui, ui.painter(), pos2(rect.left() + 2.0 + icon_w, rect.center().y), &text, font, fg);
+    } else if let Some(g) = gradient {
+        let over = resp.hovered();
+        super::role_style::paint(ui.painter(), pos2(rect.left() + 2.0 + icon_w, rect.center().y - galley.size().y / 2.0), &galley, g, over, over);
     } else {
         ui.painter().galley_with_override_text_color(pos2(rect.left() + 2.0 + icon_w, rect.center().y - galley.size().y / 2.0), galley, fg);
     }
@@ -4411,6 +4429,30 @@ impl RustCord {
         self.store.role_color(self.guild_of(m), &self.author_roles(m)).map(|c| Color32::from_rgb((c >> 16) as u8, (c >> 8) as u8, c as u8))
     }
 
+    /// The author's gradient or holographic role colours, when their colour
+    /// role has them (see `role_style`); None where [`Self::role_name_color`] is.
+    pub(super) fn name_gradient(&self, m: &Message) -> Option<super::role_style::RoleGradient> {
+        if super::ROLE_COLORS.load(std::sync::atomic::Ordering::Relaxed) != 0 {
+            return None;
+        }
+        // (Borrowed: this runs for every name every frame.)
+        let roles = match self.live_member(m) {
+            Some(info) => info.roles.as_slice(),
+            None => m.member.as_ref().map_or(&[][..], |mem| mem.roles.as_slice()),
+        };
+        super::role_style::RoleGradient::new(self.store.role_gradient(self.guild_of(m), roles)?, self.theme.light)
+    }
+
+    /// The author's name as a label, in their gradient role colours when they
+    /// have them: like Discord's, it slides and glows while the message is
+    /// hovered (last frame's hover, as the avatar's). `selectable` replaces
+    /// the label's own choice.
+    pub(super) fn name_label(&self, ui: &mut Ui, m: &Message, label: Label, selectable: Option<bool>) -> Response {
+        let g = self.name_gradient(m);
+        let hovered = g.is_some() && message_hovered(ui, m.id);
+        super::role_style::label(ui, label, selectable, g, hovered)
+    }
+
     /// Chat Message Display → Compact: the time, the name and the text on one
     /// line, with no avatar column (a small avatar with "Show user avatars").
     fn compact_row(&self, ui: &mut Ui, m: &Message, color: Color32, forced: bool, editing: &mut Option<EditState>, actions: &mut Vec<UiAction>) {
@@ -4446,8 +4488,8 @@ impl RustCord {
                 }
                 let name_font = self.author_font(m, crate::style::medium(text_px()));
                 let (shown, also) = self.header_names(m);
-                let name = ui
-                    .add(Label::new(RichText::new(shown).font(name_font).color(self.name_color(m))).selectable(false).sense(Sense::click()))
+                let name = self
+                    .name_label(ui, m, Label::new(RichText::new(shown).font(name_font).color(self.name_color(m))).sense(Sense::click()), Some(false))
                     .on_hover_cursor(CursorIcon::PointingHand);
                 open_profile(&name, actions);
                 if let Some(also) = also {
@@ -4580,8 +4622,10 @@ impl RustCord {
                         let pinged = m.mentions.iter().any(|u| u.id == r.author.id);
                         let rname = self.author_name(r);
                         let label = if pinged { format!("@{rname}") } else { rname };
-                        let name = ui
-                            .add(Label::new(RichText::new(label).font(self.author_font(r, crate::style::medium(14.0))).color(self.name_color(r).gamma_multiply(0.64))).selectable(false).sense(Sense::click()))
+                        let label = Label::new(RichText::new(label).font(self.author_font(r, crate::style::medium(14.0))).color(self.name_color(r).gamma_multiply(0.64))).sense(Sense::click());
+                        // (Dimmed like the plain colour; it slides while the reply is hovered.)
+                        let gradient = self.name_gradient(r).map(|g| g.faded(0.64));
+                        let name = super::role_style::label(ui, label, Some(false), gradient, gradient.is_some() && message_hovered(ui, m.id))
                             .on_hover_cursor(CursorIcon::PointingHand);
                         if name.clicked() {
                             let at = name.interact_pointer_pos().unwrap_or(name.rect.right_top());
@@ -4701,8 +4745,8 @@ impl RustCord {
                         // with the role colour; the effects are for profiles).
                         let name_font = self.author_font(m, crate::style::medium(text_px()));
                         let (shown, also) = self.header_names(m);
-                        let name = ui
-                            .add(Label::new(RichText::new(shown).font(name_font).color(self.name_color(m))).sense(Sense::click()))
+                        let name = self
+                            .name_label(ui, m, Label::new(RichText::new(shown).font(name_font).color(self.name_color(m))).sense(Sense::click()), None)
                             .on_hover_cursor(CursorIcon::PointingHand);
                         open_profile(&name, actions);
                         if let Some(also) = also {
@@ -5035,11 +5079,12 @@ impl RustCord {
                         Some(rest) => {
                             // The name opens their profile, as in a normal message
                             // ("X joined the server", "X boosted…", "X started a call").
-                            let name = ui
-                                .add(
-                                    Label::new(RichText::new(self.author_name(m)).font(self.author_font(m, crate::style::medium(text_px()))).color(self.name_color(m)))
-                                        .selectable(false)
-                                        .sense(Sense::click()),
+                            let name = self
+                                .name_label(
+                                    ui,
+                                    m,
+                                    Label::new(RichText::new(self.author_name(m)).font(self.author_font(m, crate::style::medium(text_px()))).color(self.name_color(m))).sense(Sense::click()),
+                                    Some(false),
                                 )
                                 .on_hover_cursor(CursorIcon::PointingHand);
                             if name.hovered() {
@@ -5929,7 +5974,8 @@ impl RustCord {
                         let name = self.store.role_name(self.guild_of(m), *id).unwrap_or_else(|| "deleted-role".into());
                         // Coloured roles tint their mention.
                         let rc = self.store.role_color(self.guild_of(m), &[*id]).filter(|c| *c != 0).map(|c| Color32::from_rgb((c >> 16) as u8, (c >> 8) as u8, c as u8));
-                        mention_chip_with(ui, t, None, format!("@{name}"), size, rc, false);
+                        let gradient = self.store.role_gradient(self.guild_of(m), &[*id]).and_then(|c| super::role_style::RoleGradient::new(c, t.light));
+                        role_chip(ui, t, None, format!("@{name}"), size, rc, gradient, false);
                     }
                     Inline::Game(id) => {
                         let (name, icon) = self.game_named(m, *id);
@@ -7405,7 +7451,7 @@ impl RustCord {
                 // "VR started a thread: Name. See all threads." + the time.
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing.x = 0.0;
-                    ui.label(RichText::new(self.author_name(m)).font(self.author_font(m, crate::style::medium(text_px()))).color(self.name_color(m)));
+                    self.name_label(ui, m, Label::new(RichText::new(self.author_name(m)).font(self.author_font(m, crate::style::medium(text_px()))).color(self.name_color(m))), None);
                     ui.label(RichText::new(crate::i18n::tr(" started a thread: ")).size(text_px()).color(t.text_muted));
                     let r = ui.add(Label::new(RichText::new(&name).font(crate::style::medium(text_px())).color(t.header_primary)).selectable(false).sense(Sense::click()));
                     if r.hovered() {
@@ -7438,7 +7484,7 @@ impl RustCord {
                 let emoji = field("victor_answer_emoji_name");
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing.x = 0.0;
-                    ui.label(RichText::new(self.author_name(m)).font(self.author_font(m, crate::style::medium(text_px()))).color(self.name_color(m)));
+                    self.name_label(ui, m, Label::new(RichText::new(self.author_name(m)).font(self.author_font(m, crate::style::medium(text_px()))).color(self.name_color(m))), None);
                     ui.label(RichText::new(crate::i18n::tr("’s poll ")).size(text_px()).color(t.text_muted));
                     ui.label(RichText::new(&question).font(crate::style::medium(text_px())).color(t.header_primary));
                     ui.label(RichText::new(crate::i18n::tr(" has closed.")).size(text_px()).color(t.text_muted));
