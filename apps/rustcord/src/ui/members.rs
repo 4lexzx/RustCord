@@ -8,7 +8,7 @@ use crate::style::{bold, bold_font, icon, icon_font, rgb, POPOUT_SHADOW};
 use discord::http::SearchSort;
 use discord::model::{Channel, Id, Message, User};
 use eframe::egui::{
-    self, pos2, vec2, Align2, Color32, FontId, Frame, Margin, Order, Rect, RichText, ScrollArea, Sense, Stroke, Ui,
+    self, pos2, vec2, Align2, Color32, FontId, Frame, Margin, Order, Rect, RichText, Sense, Stroke, Ui,
 };
 
 /// The boost gem's pink (Discord's GUILD_BOOSTING_PINK).
@@ -52,7 +52,7 @@ impl RustCord {
         let mut menu: Option<(User, egui::Pos2)> = None;
         let mut need_more = false;
         let mut loaded_items = 0;
-        ScrollArea::vertical().id_salt(("members", ch.0)).auto_shrink([false, false]).show(ui, |ui| {
+        crate::ui::scroll::vertical().id_salt(("members", ch.0)).auto_shrink([false, false]).show(ui, |ui| {
             // Discord: rows exactly 44 px apart, each group heading 20 px below.
             ui.spacing_mut().item_spacing.y = 0.0;
             let Some(list) = list else {
@@ -320,7 +320,7 @@ impl RustCord {
                             });
                         });
                         ui.painter().hline(ui.max_rect().x_range(), ui.cursor().top(), Stroke::new(1.0_f32, t.border_subtle));
-                        ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
+                        crate::ui::scroll::vertical().max_height(420.0).show(ui, |ui| {
                             Frame::none().inner_margin(12.0).show(ui, |ui| {
                                 ui.set_width(416.0);
                                 if joined.is_empty() && others.is_empty() && older.is_empty() {
@@ -482,7 +482,7 @@ impl RustCord {
                             Some(Ok(list)) => {
                                 // (min_scrolled_height: the popout's own remembered
                                 // size must not keep a long list short.)
-                                let scrolled = ScrollArea::vertical().max_height(max_h).min_scrolled_height(max_h).show(ui, |ui| {
+                                let scrolled = crate::ui::scroll::vertical().max_height(max_h).min_scrolled_height(max_h).show(ui, |ui| {
                                     ui.add_space(8.0);
                                     for m in list {
                                         let card = ui
@@ -718,7 +718,7 @@ impl RustCord {
                         Frame::none().fill(t.bg_tertiary).rounding(3.0).inner_margin(Margin::symmetric(12.0, 10.0)).show(ui, |ui| {
                             ui.set_width(W - 32.0 - 24.0);
                             ui.spacing_mut().item_spacing = vec2(8.0, 3.0);
-                            ScrollArea::vertical().id_salt("pin_confirm_preview").max_height(240.0).show(ui, |ui| {
+                            crate::ui::scroll::vertical().id_salt("pin_confirm_preview").max_height(240.0).show(ui, |ui| {
                                 ui.set_width(ui.available_width());
                                 self.message_card_body(ui, m, &mut actions);
                             });
@@ -869,7 +869,7 @@ impl RustCord {
         // The pager sits under the results (16 px above it, 4 px inside, 28 px buttons with 4 px round them).
         let pager_h = if pages > 1 { 16.0 + 8.0 + 36.0 } else { 0.0 };
         let list_h = (ui.available_height() - pager_h).max(0.0);
-        ScrollArea::vertical().id_salt(("search_results", sort as u8, offset)).max_height(list_h).auto_shrink([false, false]).show(ui, |ui| {
+        crate::ui::scroll::vertical().id_salt(("search_results", sort as u8, offset)).max_height(list_h).auto_shrink([false, false]).show(ui, |ui| {
             Frame::none().inner_margin(12.0).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 // Discord's notice on the last page it can show.

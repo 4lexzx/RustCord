@@ -8,7 +8,7 @@ use crate::app::RustCord;
 use crate::backend::{Command, SpotifyRequest};
 use crate::style::{bold_font, icon_font, Theme};
 use discord::spotify::{Command as Sp, Device, Player, Playlist};
-use eframe::egui::{self, pos2, vec2, Align2, Color32, FontId, Order, Rect, ScrollArea, Sense, Stroke, Ui};
+use eframe::egui::{self, pos2, vec2, Align2, Color32, FontId, Order, Rect, Sense, Stroke, Ui};
 use std::time::{Duration, Instant};
 
 /// Heights of the panel: playing, and the one-line "nothing playing" form.
@@ -423,7 +423,7 @@ impl RustCord {
                         ui.label(egui::RichText::new(crate::i18n::tr("No playlists on your Spotify.")).size(13.0).color(t.text_muted));
                     }
                     Some(Ok(list)) => {
-                        ScrollArea::vertical().max_height(rows).min_scrolled_height(rows).show(ui, |ui| {
+                        crate::ui::scroll::vertical().max_height(rows).min_scrolled_height(rows).show(ui, |ui| {
                             for pl in list {
                                 let (r, resp) = ui.allocate_exact_size(vec2(260.0, 40.0), Sense::click());
                                 if resp.hovered() {

@@ -11,7 +11,7 @@ use crate::store::Store;
 use crate::style::{bold, bold_font, icon, icon_font, Theme};
 use discord::model::{channel_kind, Channel, Id};
 use discord::settings_proto::{Favorite, FavoriteCheck, FavoriteTarget, FAVORITES_CAP};
-use eframe::egui::{self, pos2, vec2, Align2, Color32, FontId, Frame, Key, Margin, Pos2, Rect, RichText, ScrollArea, Sense, Stroke, Ui};
+use eframe::egui::{self, pos2, vec2, Align2, Color32, FontId, Frame, Key, Margin, Pos2, Rect, RichText, Sense, Stroke, Ui};
 use reqwest::Method;
 use serde_json::json;
 
@@ -916,7 +916,7 @@ impl RustCord {
                 });
             });
             ui.add_space(8.0);
-            ScrollArea::vertical().max_height(400.0).min_scrolled_height(400.0).auto_shrink([false, false]).show(ui, |ui| {
+            crate::ui::scroll::vertical().max_height(400.0).min_scrolled_height(400.0).auto_shrink([false, false]).show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 if items.is_empty() {
                     ui.add_space(12.0);

@@ -14,7 +14,7 @@ use discord::model::{channel_kind, Id, Message, User};
 use discord::settings_proto::CustomStatus;
 use eframe::egui::{
     self, epaint::Shadow, pos2, vec2, Align2, Button, Color32, FontId, Frame, Key, Margin, Order, Rect, RichText,
-    Rounding, ScrollArea, Sense, Stroke, TextEdit, Ui,
+    Rounding, Sense, Stroke, TextEdit, Ui,
 };
 
 /// Popouts and the account card (a profile theme adds its 2 px border on
@@ -2047,7 +2047,10 @@ impl RustCord {
 
             // Roles: Discord's chips (colour dot, name, role icon), three then
             // "+N"; with Manage Roles, × removes one and + adds one below yours.
-            let roles = member.as_ref().map(|m| m.roles.clone()).unwrap_or_default();
+            // As they are now (the gateway keeps RustCord's members current),
+            // else as the profile had them.
+            let live = guild.and_then(|g| self.store.members.get(&(g, user.id)));
+            let roles = live.map(|m| m.roles.clone()).or_else(|| member.as_ref().map(|m| m.roles.clone())).unwrap_or_default();
             let all_roles: Vec<discord::model::Role> = guild.and_then(|g| self.store.guilds.get(&g)).map(|g| g.guild.roles.clone()).unwrap_or_default();
             let mut guild_roles: Vec<_> = all_roles.iter().filter(|r| roles.contains(&r.id)).cloned().collect();
             guild_roles.sort_by_key(|r| std::cmp::Reverse(r.position));
@@ -2114,7 +2117,7 @@ impl RustCord {
                     options.sort_by_key(|r| std::cmp::Reverse(r.position));
                     Frame::none().fill(t.bg_floating).rounding(8.0).stroke(Stroke::new(1.0_f32, t.border_subtle)).inner_margin(4.0).show(ui, |ui| {
                         ui.set_width(ui.available_width());
-                        ScrollArea::vertical().max_height(160.0).show(ui, |ui| {
+                        crate::ui::scroll::vertical().max_height(160.0).show(ui, |ui| {
                             if options.is_empty() {
                                 ui.label(RichText::new(crate::i18n::tr("No roles you can add.")).size(13.0).color(t.text_muted));
                             }
@@ -2143,7 +2146,7 @@ impl RustCord {
             // scrolls between its header and its message box.
             if kind == CardKind::Popout {
                 let room = (ui.ctx().screen_rect().height() - 20.0 - (BANNER_H + 43.0 + inset) - (16.0 + 46.0 + 16.0 + inset)).max(120.0);
-                ScrollArea::vertical().id_salt(("profile_popout_body", user.id.0)).max_height(room).auto_shrink([false, true]).show(ui, |ui| sections(ui));
+                crate::ui::scroll::vertical().id_salt(("profile_popout_body", user.id.0)).max_height(room).auto_shrink([false, true]).show(ui, |ui| sections(ui));
             } else {
                 sections(ui);
             }
@@ -2286,7 +2289,7 @@ impl RustCord {
         let body = Rect::from_min_max(card.min, pos2(card.right(), footer.top()));
         let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(body).layout(egui::Layout::top_down(egui::Align::Min)));
         inner.set_clip_rect(body.intersect(ui.clip_rect()));
-        ScrollArea::vertical().auto_shrink([false, false]).show(&mut inner, |ui| {
+        crate::ui::scroll::vertical().auto_shrink([false, false]).show(&mut inner, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             let out = self.profile_card(ui, card.width(), user, None, bg, None, CardKind::Panel, 2.0, &mut actions, None);
             view = out.view;
@@ -2752,7 +2755,7 @@ impl RustCord {
                     ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
                     match which {
                         MoreSub::Invite => {
-                            ScrollArea::vertical().max_height(340.0).show(ui, |ui| {
+                            crate::ui::scroll::vertical().max_height(340.0).show(ui, |ui| {
                                 for (id, name) in &servers {
                                     if super::ctx_row(ui, &t, None, name, None, false, true).clicked() {
                                         pick = Some(Pick::Invite(*id));
@@ -2964,7 +2967,7 @@ impl RustCord {
                 // doesn't fit scrolls (a short window used to push it down).
                 let room = (anchor.y - 8.0 - ctx.screen_rect().top() - 12.0).max(160.0);
                 let frame = Frame::none().rounding(8.0).show(ui, |ui| {
-                    ScrollArea::vertical().id_salt("account_menu_scroll").max_height(room).min_scrolled_height(room).auto_shrink([true, true]).show(ui, |ui| {
+                    crate::ui::scroll::vertical().id_salt("account_menu_scroll").max_height(room).min_scrolled_height(room).auto_shrink([true, true]).show(ui, |ui| {
                         out = self.profile_card(ui, POPOUT_W, &me, None, bg, None, CardKind::Account, inset, &mut actions, None);
                         Frame::none().inner_margin(Margin { left: 16.0, right: 16.0, top: 9.0, bottom: 22.0 }).show(ui, |ui| {
                             ui.spacing_mut().item_spacing.y = 12.0;
@@ -3449,7 +3452,7 @@ impl RustCord {
                 ui.painter().rect(left, card_top, t.surface_high, Stroke::new(1.0_f32, overlay(0.04)));
             }
             let mut cui = ui.new_child(egui::UiBuilder::new().max_rect(left).layout(egui::Layout::top_down(egui::Align::Min)));
-            ScrollArea::vertical().id_salt("full_profile_left").auto_shrink([false, false]).show(&mut cui, |ui| {
+            crate::ui::scroll::vertical().id_salt("full_profile_left").auto_shrink([false, false]).show(&mut cui, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 let slot = ui.painter().add(egui::Shape::Noop);
                 let card = ui.scope(|ui| {
@@ -3546,7 +3549,7 @@ impl RustCord {
             // above already left this layout's own 3 px.)
             rui.add_space(18.0 - rui.spacing().item_spacing.y);
             let name = user.display_name().to_string();
-            ScrollArea::vertical().id_salt("full_profile_right").auto_shrink([false, false]).show(&mut rui, |ui| {
+            crate::ui::scroll::vertical().id_salt("full_profile_right").auto_shrink([false, false]).show(&mut rui, |ui| {
                 ui.set_width(right.width());
                 match tab {
                     TAB_BOARD => {
@@ -4079,7 +4082,7 @@ impl RustCord {
             let y = ui.cursor().top();
             ui.painter().hline(body.x_range(), y, Stroke::new(1.0_f32, t.border_subtle));
             ui.add_space(12.0);
-            ScrollArea::vertical().id_salt("bot_profile_body").auto_shrink([false, false]).show(ui, |ui| {
+            crate::ui::scroll::vertical().id_salt("bot_profile_body").auto_shrink([false, false]).show(ui, |ui| {
                 ui.set_width(body.width());
                 if loading {
                     super::chat_placeholder::text_rows(ui, 1, t.text_normal, 5);
@@ -4103,7 +4106,9 @@ impl RustCord {
                     since = format!("{since}  •  {} {}", gs.guild.name, short_date(d.timestamp_millis().max(0) as u64));
                 }
                 ui.label(RichText::new(since).size(14.0).color(t.text_normal));
-                let roles = profile.as_ref().and_then(|p| p.guild_member.as_ref()).map(|m| m.roles.clone()).unwrap_or_default();
+                // As they are now, else as the profile had them.
+                let live = guild.and_then(|g| self.store.members.get(&(g, u.id))).map(|m| m.roles.clone());
+                let roles = live.or_else(|| profile.as_ref().and_then(|p| p.guild_member.as_ref()).map(|m| m.roles.clone())).unwrap_or_default();
                 let mut guild_roles: Vec<discord::model::Role> =
                     guild.and_then(|g| self.store.guilds.get(&g)).map(|g| g.guild.roles.iter().filter(|r| roles.contains(&r.id)).cloned().collect()).unwrap_or_default();
                 guild_roles.sort_by_key(|r| std::cmp::Reverse(r.position));
@@ -4225,7 +4230,7 @@ impl RustCord {
                 });
                 ui.add_space(6.0);
                 let wanted = search.trim().to_lowercase();
-                ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
+                crate::ui::scroll::vertical().max_height(320.0).show(ui, |ui| {
                     let row = |ui: &mut Ui, selected: bool| -> (Rect, egui::Response) {
                         let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 38.0), Sense::click());
                         let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);

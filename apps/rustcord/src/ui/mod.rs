@@ -92,6 +92,7 @@ pub(crate) mod thread;
 pub mod user_guild_settings;
 pub mod group_dm;
 pub mod autoscroll;
+pub mod scroll;
 pub mod add_server;
 pub mod request_log;
 mod experimental;

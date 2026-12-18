@@ -8,7 +8,7 @@ use crate::app::RustCord;
 use crate::store::ChannelRow;
 use crate::style::{bold_font, icon, icon_font};
 use discord::model::{channel_kind, Id};
-use eframe::egui::{self, pos2, vec2, Align2, Color32, FontId, Frame, Key, Rect, RichText, ScrollArea, Sense, TextEdit};
+use eframe::egui::{self, pos2, vec2, Align2, Color32, FontId, Frame, Key, Rect, RichText, Sense, TextEdit};
 
 /// Where the quick switcher keeps its highlighted result.
 const SWITCHER_SEL: &str = "switcher_sel";
@@ -338,7 +338,7 @@ impl RustCord {
                     }
                 }
                 ui.add_space(8.0);
-                ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
+                crate::ui::scroll::vertical().max_height(360.0).show(ui, |ui| {
                     for (i, row) in rows.iter().enumerate() {
                         match row {
                             Row::Header(text) => {

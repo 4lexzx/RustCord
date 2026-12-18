@@ -167,6 +167,25 @@ fn list_form(path: &str) -> String {
     path.to_lowercase().replace('\\', "/")
 }
 
+/// The program (its file name, lowercase, as [`Playing::exe`] has it) whose
+/// window a Go Live window source (`window:<handle>`) shows.
+#[cfg(windows)]
+pub fn window_exe(source_id: &str) -> Option<String> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
+    let handle = source_id.strip_prefix("window:")?.parse::<u64>().ok()?;
+    let mut pid = 0u32;
+    // SAFETY: only asks which process owns the window; a window that has
+    // gone since gives 0.
+    unsafe { GetWindowThreadProcessId(handle as usize as _, &mut pid) };
+    let path = os::path(pid).filter(|_| pid != 0)?;
+    Some(file_name(&list_form(&path)).to_string())
+}
+
+#[cfg(not(windows))]
+pub fn window_exe(_: &str) -> Option<String> {
+    None
+}
+
 /// Whether `path` (in the list's form) is `exe`: it ends with it, at a folder boundary.
 fn path_is(path: &str, exe: &str) -> bool {
     path.len() >= exe.len() && path.ends_with(exe) && (path.len() == exe.len() || path.as_bytes()[path.len() - exe.len() - 1] == b'/')

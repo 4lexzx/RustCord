@@ -17,7 +17,7 @@ use crate::style::{bold, bold_font, icon, icon_font, medium, overlay, POPOUT_SHA
 use discord::model::{channel_kind, permissions, Channel, Id, User};
 use eframe::egui::{
     self, pos2, vec2, Align, Align2, Color32, CursorIcon, FontId, Frame, Key, Label, Layout, Margin, Modifiers, Order, Pos2, Rect, Response,
-    RichText, ScrollArea, Sense, Stroke, TextEdit, Ui,
+    RichText, Sense, Stroke, TextEdit, Ui,
 };
 use eframe::egui::text::{LayoutJob, TextFormat};
 use reqwest::Method;
@@ -1236,7 +1236,7 @@ impl RustCord {
                 super::ctx_menu_frame(&t).show(ui, |ui| {
                     ui.set_width(SUB_W - 16.0);
                     ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
-                    ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
+                    crate::ui::scroll::vertical().max_height(360.0).show(ui, |ui| {
                         if which == Sub::MoveTo {
                             for (id, channel_name) in &move_rows {
                                 if channel_pick_row(ui, &t, channel_name).clicked() {

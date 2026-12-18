@@ -8,7 +8,7 @@ use crate::style::{bold_font, icon, icon_font, overlay, Theme};
 use discord::model::{Activity, Id, User};
 use eframe::egui::{
     self, pos2, vec2, Align2, CentralPanel, Color32, FontId, Frame, Key, Margin, Rect, Response,
-    RichText, ScrollArea, Sense, SidePanel, Stroke, TopBottomPanel, Ui,
+    RichText, Sense, SidePanel, Stroke, TopBottomPanel, Ui,
 };
 
 /// Discord's ChatIcon, filled: a round speech bubble, its bottom-left corner square.
@@ -488,7 +488,7 @@ impl RustCord {
                     return;
                 }
                 let mut clear_all = false;
-                ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                crate::ui::scroll::vertical().auto_shrink([false, false]).show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = 0.0;
                     if tab == FriendsTab::Pending && received > 0 || tab != FriendsTab::Pending {
                         section(ui, title(if tab == FriendsTab::Pending { received } else { rows.len() }));
@@ -882,7 +882,7 @@ impl RustCord {
         let now = crate::app::now_ms();
         let mut ticking = false;
         let mut shown_parties: Vec<String> = Vec::new();
-        ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+        crate::ui::scroll::vertical().auto_shrink([false, false]).show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             for v in &voice {
                 if let Some(a) = self.voice_card(ui, t, v) {
@@ -1315,7 +1315,7 @@ impl RustCord {
                 });
                 return;
             }
-            ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            crate::ui::scroll::vertical().auto_shrink([false, false]).show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 for c in &reqs {
                     let user = c.recipients.first().cloned().unwrap_or_default();

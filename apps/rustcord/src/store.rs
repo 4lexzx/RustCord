@@ -2456,6 +2456,12 @@ impl Store {
         self.members.insert((guild, uid), MemberInfo { nick: m["nick"].as_str().map(String::from), roles: ids(&m["roles"]), styles: member_styles(m) });
     }
 
+    /// A fetched profile's member of `guild`: the newest RustCord has of them
+    /// then (the gateway keeps it current from there).
+    pub fn remember_profile_member(&mut self, guild: Id, user: Id, m: &discord::model::ProfileMember) {
+        self.members.insert((guild, user), MemberInfo { nick: m.nick.clone(), roles: m.roles.clone(), styles: m.display_name_styles.clone() });
+    }
+
     /// The display name style `user` set for `guild`, when they set one.
     pub fn member_style(&self, guild: Option<Id>, user: Id) -> Option<&DisplayNameStyle> {
         self.members.get(&(guild?, user))?.styles.as_ref()

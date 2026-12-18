@@ -313,9 +313,9 @@ impl RailAxis {
         // No drag-to-scroll (Discord's rail has none): a drag moves a server or folder.
         let scroll = if self.horizontal {
             ui.style_mut().always_scroll_the_only_direction = true;
-            ScrollArea::horizontal()
+            crate::ui::scroll::horizontal()
         } else {
-            ScrollArea::vertical()
+            crate::ui::scroll::vertical()
         };
         scroll
             .scroll_bar_visibility(ScrollBarVisibility::AlwaysHidden)
@@ -1328,7 +1328,7 @@ impl RustCord {
         let tip_counts = self.rencord.enabled("MemberCount").is_some_and(|e| e.settings.bool("toolTip"));
         let icon_px = super::cdn_size(40.0 * ui.ctx().pixels_per_point());
 
-        ScrollArea::vertical()
+        crate::ui::scroll::vertical()
             .id_salt("better_folders_scroll")
             .scroll_bar_visibility(ScrollBarVisibility::AlwaysHidden)
             .auto_shrink([false, false])
@@ -1772,7 +1772,7 @@ impl RustCord {
         let (new_scroll_y, list_rect) = CentralPanel::default()
             .frame(Frame::none().fill(if banner.is_some() { Color32::TRANSPARENT } else { t.page(t.bg_secondary) }))
             .show_inside(ui, |ui| {
-                let mut area = ScrollArea::vertical()
+                let mut area = crate::ui::scroll::vertical()
                     .id_salt(("channel_list", list_of))
                     .auto_shrink([false, false])
                     .max_height((ui.available_height() - list_gap).max(0.0));

@@ -669,7 +669,7 @@ impl RustCord {
             ui.interact(rect, egui::Id::new("mention_list_bg"), Sense::click());
             let mut lui = ui.new_child(egui::UiBuilder::new().max_rect(rect));
             lui.set_clip_rect(rect.shrink(1.0));
-            egui::ScrollArea::vertical().id_salt("mention_scroll").max_height(rect.height()).auto_shrink([false, false]).show(&mut lui, |ui| {
+            crate::ui::scroll::vertical().id_salt("mention_scroll").max_height(rect.height()).auto_shrink([false, false]).show(&mut lui, |ui| {
                 let rect = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover()).0;
                 let p = ui.painter().clone();
                 let mut y = rect.top() + if matches!(items.first(), Some(Item::Title(_))) { 0.0 } else { 8.0 };

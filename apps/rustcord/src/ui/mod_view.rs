@@ -17,7 +17,7 @@ use crate::style::{bold_font, medium, overlay, Theme};
 use crate::ui::moderation::{ModPanel, ModView};
 use discord::http::SearchQuery;
 use discord::model::{permissions, Id, User};
-use eframe::egui::{self, pos2, vec2, Align2, Color32, CursorIcon, FontId, Order, Pos2, Rect, Rounding, ScrollArea, Sense, Stroke, Ui};
+use eframe::egui::{self, pos2, vec2, Align2, Color32, CursorIcon, FontId, Order, Pos2, Rect, Rounding, Sense, Stroke, Ui};
 use reqwest::Method;
 use serde_json::{json, Value};
 
@@ -353,7 +353,7 @@ impl RustCord {
         child.set_clip_rect(inner.intersect(ui.clip_rect()));
         let mut nav: Option<ModPanel> = None;
         let mut search: Option<u8> = None;
-        ScrollArea::vertical().id_salt(("mod_view_scroll", panel as u8)).auto_shrink([false, false]).show(&mut child, |ui| {
+        crate::ui::scroll::vertical().id_salt(("mod_view_scroll", panel as u8)).auto_shrink([false, false]).show(&mut child, |ui| {
             egui::Frame::none().inner_margin(egui::Margin::symmetric(16.0, 12.0)).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
@@ -735,7 +735,7 @@ impl RustCord {
             crate::ui::ctx_menu_frame(t).show(ui, |ui| {
                 ui.set_width(200.0);
                 ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
-                ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
+                crate::ui::scroll::vertical().max_height(320.0).show(ui, |ui| {
                     for r in &roles {
                         let on = mine.contains(&r.id);
                         let dot = if r.color == 0 { None } else { Some(Color32::from_rgb((r.color >> 16) as u8, (r.color >> 8) as u8, r.color as u8)) };

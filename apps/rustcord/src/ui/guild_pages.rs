@@ -13,7 +13,7 @@ use chrono::{DateTime, Datelike, Local, NaiveDate, TimeZone, Timelike, Utc};
 use discord::model::{channel_kind, permissions, Guild, Id, Role, User};
 use eframe::egui::{
     self, pos2, vec2, Align2, CentralPanel, Color32, FontId, Frame, Key, Margin, Order, Pos2, Rect, Response,
-    RichText, Rounding, ScrollArea, Sense, Stroke, TextEdit, TopBottomPanel, Ui,
+    RichText, Rounding, Sense, Stroke, TextEdit, TopBottomPanel, Ui,
 };
 use reqwest::Method;
 use serde::Deserialize;
@@ -1787,7 +1787,7 @@ impl RustCord {
             let Some(m) = self.guild_pages.members.as_mut() else { return };
             let roles: &[Role] = store.guilds.get(&gid).map(|g| g.guild.roles.as_slice()).unwrap_or(&[]);
             CentralPanel::default().frame(Frame::none().fill(t.page(t.bg_primary))).show_inside(ui, |ui| {
-                ScrollArea::vertical().id_salt("gp_members_scroll").auto_shrink([false, false]).show(ui, |ui| {
+                crate::ui::scroll::vertical().id_salt("gp_members_scroll").auto_shrink([false, false]).show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = 0.0;
                     ui.add_space(16.0);
                     let full = ui.available_width();
@@ -2145,7 +2145,7 @@ impl RustCord {
             }
         });
         CentralPanel::default().frame(Frame::none().fill(t.page(t.bg_primary))).show_inside(ui, |ui| {
-            ScrollArea::vertical().id_salt("gp_shop_scroll").auto_shrink([false, false]).show(ui, |ui| {
+            crate::ui::scroll::vertical().id_salt("gp_shop_scroll").auto_shrink([false, false]).show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 let full = ui.available_width();
                 let w = (full - 48.0).min(920.0);
@@ -2532,7 +2532,7 @@ impl RustCord {
                                     ui.painter().text(r.center(), Align2::CENTER_CENTER, crate::i18n::tr("No one's interested in this event yet."), bold_font(16.0), t.header_primary);
                                 }
                                 Some(Ok(list)) => {
-                                    ScrollArea::vertical().id_salt("event_interested").max_height(260.0).min_scrolled_height(260.0).auto_shrink([false, true]).show(ui, |ui| {
+                                    crate::ui::scroll::vertical().id_salt("event_interested").max_height(260.0).min_scrolled_height(260.0).auto_shrink([false, true]).show(ui, |ui| {
                                         ui.spacing_mut().item_spacing.y = 0.0;
                                         for (u, name) in list {
                                             let (r, _) = ui.allocate_exact_size(vec2(iw, 48.0), Sense::hover());
@@ -2571,7 +2571,7 @@ impl RustCord {
                 ui.painter().hline(bar.x_range(), bar.bottom() - 0.5, Stroke::new(1.0_f32, t.border_subtle));
                 // (min_scrolled_height: a popup's list could otherwise only
                 // be as tall as the popup was the frame before.)
-                ScrollArea::vertical().id_salt("events_list").max_height(list_h).min_scrolled_height(list_h.min(480.0)).auto_shrink([false, true]).show(ui, |ui| {
+                crate::ui::scroll::vertical().id_salt("events_list").max_height(list_h).min_scrolled_height(list_h.min(480.0)).auto_shrink([false, true]).show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = 0.0;
                     if pop.cards.is_empty() {
                         let (r, _) = ui.allocate_exact_size(vec2(width, 230.0), Sense::hover());

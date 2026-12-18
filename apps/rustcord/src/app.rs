@@ -2308,6 +2308,11 @@ impl RustCord {
                         log::info!("profile: your theme colours {:06x?} (server profile: {})", p.theme_colors(), guild.is_some());
                     }
                 }
+                if let (Some(g), Ok(p)) = (guild, &result) {
+                    if let Some(member) = &p.guild_member {
+                        self.store.remember_profile_member(g, user, member);
+                    }
+                }
                 if self.profiles.insert((user, guild), result).is_none() {
                     self.profile_order.push_back((user, guild));
                 }
@@ -2620,6 +2625,16 @@ impl RustCord {
             "GUILD_MEMBER_UPDATE" => {
                 if let Some(g) = Id::from_value(&d["guild_id"]) {
                     self.store.remember_member(g, &d);
+                    // A profile fetched before keeps the member as it was then:
+                    // roles given or taken since (by a bot, another moderator,
+                    // Server Settings) showed only after a role change from
+                    // the profile itself fetched it again.
+                    let user = Id::from_value(&d["user"]["id"]);
+                    if let Some(Ok(p)) = user.and_then(|u| self.profiles.get_mut(&(u, Some(g)))) {
+                        if let Ok(member) = discord::model::ProfileMember::deserialize(&d) {
+                            p.guild_member = Some(member);
+                        }
+                    }
                 }
                 self.store.member_update(&d);
                 self.thread_roster_member_changed(&d);
@@ -5724,6 +5739,7 @@ impl eframe::App for RustCord {
             raw.focused = true;
         }
         dev_input(ctx, raw);
+        crate::ui::scroll::note_input(raw);
         self.autoscroll.filter(ctx, raw, !crate::hotkey::is_push_to_talk(crate::hotkey::MIDDLE_BUTTON));
     }
 
@@ -5807,14 +5823,29 @@ impl eframe::App for RustCord {
             }
         }
         self.tray_actions(ctx);
-        // Toggle Mute / Toggle Deafen keybinds pressed (in any app).
-        let (mute, deafen) = crate::hotkey::take_toggles();
-        if (mute || deafen) && self.screen == Screen::Main && !self.recording_toggle_key() {
-            if mute {
+        // Custom Keybinds' toggles pressed (in any app).
+        let pressed = crate::hotkey::take_toggles();
+        if pressed.any() && self.screen == Screen::Main && !self.recording_toggle_key() {
+            use crate::hotkey::Toggle;
+            if pressed.has(Toggle::Mute) {
                 self.toggle_self_mute();
             }
-            if deafen {
+            if pressed.has(Toggle::Deafen) {
                 self.toggle_self_deaf();
+            }
+            if pressed.has(Toggle::ScreenShare) {
+                self.toggle_screen_share_key();
+            }
+            if pressed.has(Toggle::StreamerMode) {
+                self.prefs.streamer_mode = !self.prefs.streamer_mode;
+                self.save_prefs();
+            }
+        }
+        // Discord's PTT Activate / PTT Deactivate, while you're in a call and
+        // not muted (as its useSound does).
+        if let Some(on) = crate::hotkey::take_push_to_talk_change() {
+            if self.voice.is_some() && !self.self_mute && !self.self_deaf {
+                self.voice_cue(if on { crate::audio::Cue::PttStart } else { crate::audio::Cue::PttStop });
             }
         }
         self.close_to_tray(ctx);

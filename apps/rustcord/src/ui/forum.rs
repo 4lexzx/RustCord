@@ -21,7 +21,7 @@ use crate::style::{bold_font, icon, icon_font, medium, overlay, Theme};
 use discord::model::permissions::{ADMINISTRATOR, MANAGE_CHANNELS, MANAGE_THREADS, SEND_MESSAGES, VIEW_CHANNEL};
 use discord::model::{channel_kind, Channel, ForumTag, Id, Message};
 use eframe::egui::{
-    self, pos2, vec2, Align, Align2, CentralPanel, Color32, FontId, Frame, Key, Margin, Rect, Response, RichText, ScrollArea, Sense,
+    self, pos2, vec2, Align, Align2, CentralPanel, Color32, FontId, Frame, Key, Margin, Rect, Response, RichText, Sense,
     Stroke, TextEdit, Ui,
 };
 use serde::Deserialize;
@@ -1026,7 +1026,7 @@ impl RustCord {
         }
 
         CentralPanel::default().frame(Frame::none().fill(t.page(t.bg_primary))).show_inside(ui, |ui| {
-            ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            crate::ui::scroll::vertical().auto_shrink([false, false]).show(ui, |ui| {
                 Frame::none().inner_margin(Margin { left: 16.0, right: 24.0, top: 20.0, bottom: 24.0 }).show(ui, |ui| {
                     ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
                     ui.set_width(ui.available_width());

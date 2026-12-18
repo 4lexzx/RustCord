@@ -11,7 +11,7 @@ use crate::i18n::tr;
 use crate::store::{GuildNotify, Store};
 use crate::style::{bold_font, icon_font, medium, Theme};
 use discord::model::{channel_kind, Id};
-use eframe::egui::{self, pos2, vec2, Align2, CentralPanel, Color32, Frame, Margin, Pos2, Rect, RichText, ScrollArea, Sense, Stroke, Ui};
+use eframe::egui::{self, pos2, vec2, Align2, CentralPanel, Color32, Frame, Margin, Pos2, Rect, RichText, Sense, Stroke, Ui};
 use reqwest::Method;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -788,7 +788,7 @@ impl RustCord {
             let body = if page == GuildPage::Browse {
                 state.browser.show(ui, t, &self.store, gid, state.follows.get(&gid))
             } else {
-                ScrollArea::vertical().id_salt(("onboarding", gid, title)).auto_shrink([false, false]).show(ui, |ui| {
+                crate::ui::scroll::vertical().id_salt(("onboarding", gid, title)).auto_shrink([false, false]).show(ui, |ui| {
                     if page == GuildPage::Customize {
                         match state.questions.get(&gid) {
                             Some(Ok(q)) => customize(ui, t, &self.store, gid, q),

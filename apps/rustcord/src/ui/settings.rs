@@ -17,7 +17,7 @@ use crate::dates::Clock;
 use crate::style::{bold_font, icon, icon_font, overlay, Theme};
 use eframe::egui::{
     self, pos2, vec2, Align, Align2, CollapsingHeader, Color32, FontId, Frame, Grid, Key, Layout, Margin, Order, Rect, RichText,
-    ScrollArea, Sense, Slider, Stroke, TextEdit, Ui,
+    Sense, Slider, Stroke, TextEdit, Ui,
 };
 use discord::model::Id;
 use discord::settings_proto::Leaf;
@@ -917,7 +917,7 @@ impl RustCord {
             let mut sui = ui.new_child(egui::UiBuilder::new().max_rect(nav).layout(Layout::top_down(Align::Min)));
             let mut logout = false;
             let games_on = self.prefs.experiments.game_detection;
-            ScrollArea::vertical().id_salt("settings_side").auto_shrink([false, false]).show(&mut sui, |ui| {
+            crate::ui::scroll::vertical().id_salt("settings_side").auto_shrink([false, false]).show(&mut sui, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 ui.add_space(8.0);
                 let mut first = true;
@@ -1035,7 +1035,7 @@ impl RustCord {
             ui.data_mut(|d| d.insert_temp(tops_id(), Vec::<f32>::new()));
             let mut cui = ui.new_child(egui::UiBuilder::new().max_rect(content).layout(Layout::top_down(Align::Min)));
             // (Account Standing's page scrolls on its own, from the top.)
-            ScrollArea::vertical().id_salt(("settings_content", self.settings_tab as u8, standing)).auto_shrink([false, false]).show(&mut cui, |ui| {
+            crate::ui::scroll::vertical().id_salt(("settings_content", self.settings_tab as u8, standing)).auto_shrink([false, false]).show(&mut cui, |ui| {
                 let col = 696.0_f32.min(content.width() - 56.0);
                 let pad = ((content.width() - 12.0 - col) / 2.0).max(16.0);
                 ui.horizontal_top(|ui| {
@@ -2939,8 +2939,9 @@ impl RustCord {
         self.ptt_shortcut_row(ui, t);
         #[cfg(windows)]
         {
-            self.toggle_keybind_row(ui, t, crate::hotkey::Toggle::Mute);
-            self.toggle_keybind_row(ui, t, crate::hotkey::Toggle::Deafen);
+            for which in crate::hotkey::Toggle::ALL {
+                self.toggle_keybind_row(ui, t, which);
+            }
             note(ui, t, "These shortcuts work in any app.");
         }
 
@@ -3576,7 +3577,7 @@ impl RustCord {
         self.settings_open && self.ctx.data(|d| d.get_temp::<crate::hotkey::Toggle>(egui::Id::new(TOGGLE_RECORDING)).is_some())
     }
 
-    /// Custom Keybinds' Toggle Mute or Toggle Deafen (Windows): a combination,
+    /// One of Custom Keybinds' toggles (Windows): a combination,
     /// recorded like the overlay's lock shortcut (a key on its own would toggle
     /// whenever it's typed), or a mouse button, and watched while it is set
     /// (`hotkey.rs`).
@@ -3589,6 +3590,8 @@ impl RustCord {
         let title = match which {
             Toggle::Mute => "Toggle Mute",
             Toggle::Deafen => "Toggle Deafen",
+            Toggle::ScreenShare => "Toggle Screen Share",
+            Toggle::StreamerMode => "Toggle Streamer Mode",
         };
         let mut set: Option<Option<(u32, u32)>> = None;
         ui.horizontal(|ui| {
@@ -3619,18 +3622,20 @@ impl RustCord {
                 }
             });
         });
+        // Discord's descriptions, under the two that need one.
+        match which {
+            Toggle::ScreenShare => note(ui, t, "Toggle to start/stop streaming in your current voice channel. Streams can only be started with this keybind if RustCord recognizes the game you are currently playing (Settings → Experimental → Detect Running Games)."),
+            Toggle::StreamerMode => note(ui, t, "Toggle to enable/disable Streamer Mode."),
+            Toggle::Mute | Toggle::Deafen => {}
+        }
         if recording {
             note(ui, t, "Hold Shift, Ctrl or Alt and press a key, or press an F key or a side mouse button.");
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(30));
-            let other = match which {
-                Toggle::Mute => Toggle::Deafen,
-                Toggle::Deafen => Toggle::Mute,
-            };
             if ui.input(|i| i.key_pressed(Key::Escape)) {
                 ui.data_mut(|d| d.remove::<Toggle>(rec_id));
             } else if let Some(c) = crate::hotkey::toggle_combo_pressed().filter(|(key, _)| *key != 0x1b) {
-                // (The other toggle's shortcut can't be both.)
-                if self.voice_ui.prefs.toggle_key(other) != Some(c) {
+                // (Another toggle's shortcut can't be this one's too.)
+                if Toggle::ALL.into_iter().filter(|o| *o != which).all(|o| self.voice_ui.prefs.toggle_key(o) != Some(c)) {
                     set = Some(Some(c));
                     ui.data_mut(|d| d.remove::<Toggle>(rec_id));
                 }

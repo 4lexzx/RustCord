@@ -7,7 +7,7 @@ use crate::style::{bold, bold_font, icon_font};
 use discord::model::{channel_kind, Id};
 use eframe::egui::{
     self, epaint::Shadow, pos2, vec2, Align, Align2, Color32, FontId, Frame, Key, Label, Layout, Margin,
-    Order, Rect, RichText, ScrollArea, Sense, Stroke, TextEdit, Ui,
+    Order, Rect, RichText, Sense, Stroke, TextEdit, Ui,
 };
 
 pub(super) fn popup_shadow() -> Shadow {
@@ -158,7 +158,7 @@ impl RustCord {
                 ui.add_space(8.0);
                 ui.add(TextEdit::singleline(&mut f.search).hint_text(crate::i18n::tr("Search")).desired_width(f32::INFINITY).margin(vec2(8.0, 7.0)));
                 ui.add_space(8.0);
-                ScrollArea::vertical().max_height(300.0).auto_shrink([false, true]).show(ui, |ui| {
+                crate::ui::scroll::vertical().max_height(300.0).auto_shrink([false, true]).show(ui, |ui| {
                     for (id, label, sub, avatar, dm) in &dests {
                         let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 44.0), Sense::click());
                         let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);

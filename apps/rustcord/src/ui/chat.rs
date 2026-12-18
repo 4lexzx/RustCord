@@ -191,7 +191,7 @@ pub(super) fn page_chat(ctx: &egui::Context, ch: Id, pages: f32) {
 }
 
 fn message_scroll_area(ch: Id, follow_bottom: bool) -> ScrollArea {
-    ScrollArea::vertical()
+    crate::ui::scroll::vertical()
         .id_salt(("messages", ch.0))
         .stick_to_bottom(follow_bottom)
         .animated(follow_bottom)
@@ -3519,7 +3519,12 @@ impl RustCord {
         let widths: Vec<f32> = tools.iter().map(|tool| if matches!(tool, Tool::Separator) { SEPARATOR } else { CELL }).collect();
         let width = widths.iter().sum::<f32>() + 2.0 * INSET;
         let top = (rect.top() - 25.0).max(ui.clip_rect().top() + 2.0);
-        let bar = Rect::from_min_size(pos2(rect.right() - 16.0 - width, top), vec2(width, CELL + 2.0 * INSET));
+        // From the visible edge of the list: a row can reach past it (under
+        // the scrollbar, or wider than a narrow window), which cut the bar's
+        // last buttons off.
+        let right = rect.right().min(ui.clip_rect().right());
+        let left = (right - 16.0 - width).max(ui.clip_rect().left());
+        let bar = Rect::from_min_size(pos2(left, top), vec2(width, CELL + 2.0 * INSET));
         self.hover_toolbar.set(Some((id, bar)));
 
         // --shadow-low and --border-muted, --shadow-medium and
@@ -6226,7 +6231,7 @@ impl RustCord {
             .show(ui, |ui| {
                 // Pending uploads tray.
                 if let Some(list) = self.uploads.get(&ch).filter(|l| !l.is_empty()) {
-                    ScrollArea::horizontal().id_salt(("uploads", ch.0)).show(ui, |ui| {
+                    crate::ui::scroll::horizontal().id_salt(("uploads", ch.0)).show(ui, |ui| {
                         ui.vertical(|ui| {
                             ui.add_space(20.0);
                             ui.horizontal(|ui| {
@@ -7563,7 +7568,7 @@ impl RustCord {
         let fake = Message { guild_id: channel.guild_id, channel_id: ch, ..Default::default() };
         let mut actions = Vec::new();
         let closed = super::guild_menu::dialog(ctx, &t, "Channel Topic", Some(&name), 352.0, |ui| {
-            egui::ScrollArea::vertical().max_height((ctx.screen_rect().height() - 240.0).max(160.0)).auto_shrink([false, true]).show(ui, |ui| {
+            crate::ui::scroll::vertical().max_height((ctx.screen_rect().height() - 240.0).max(160.0)).auto_shrink([false, true]).show(ui, |ui| {
                 self.render_markdown_sized(ui, &fake, channel.topic.as_deref().unwrap_or_default(), 16.0, t.text_normal, &mut actions);
             });
         });

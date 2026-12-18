@@ -20,7 +20,7 @@ use chrono::{DateTime, Local};
 use discord::model::{permissions, Guild, Id, User};
 use eframe::egui::{
     self, load::Bytes, pos2, text::LayoutJob, vec2, Align2, CentralPanel, Color32, FontId, Frame, Galley, Pos2, Rect, Rounding,
-    ScrollArea, Sense, Shadow, SidePanel, Stroke, TextFormat, TopBottomPanel, Ui,
+    Sense, Shadow, SidePanel, Stroke, TextFormat, TopBottomPanel, Ui,
 };
 use reqwest::Method;
 use serde_json::Value;
@@ -1272,7 +1272,7 @@ impl RustCord {
             }
             let mut lui = ui.new_child(egui::UiBuilder::new().max_rect(list));
             lui.set_clip_rect(list.intersect(ui.clip_rect()));
-            ScrollArea::vertical().id_salt(("gp_boost_activity", gid.0)).auto_shrink([false, false]).show(&mut lui, |ui| {
+            crate::ui::scroll::vertical().id_salt(("gp_boost_activity", gid.0)).auto_shrink([false, false]).show(&mut lui, |ui| {
                 let n = data.activity.len();
                 let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), n as f32 * 28.0 - 8.0 + 16.0), Sense::hover());
                 let clip = ui.clip_rect();
@@ -1326,7 +1326,7 @@ impl RustCord {
         CentralPanel::default().frame(Frame::none()).show_inside(ui, |ui| {
             let area = ui.max_rect();
             surface(ui, &t, area, 0.0, t.bg_primary, depth(&t, Depth::Lowest));
-            ScrollArea::vertical().id_salt(("gp_boosts_scroll", gid.0)).auto_shrink([false, false]).show(ui, |ui| {
+            crate::ui::scroll::vertical().id_salt(("gp_boosts_scroll", gid.0)).auto_shrink([false, false]).show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 // Discord keeps an 8 px scrollbar gutter; sections are 1200 px at most.
                 let full = (ui.available_width() - 8.0).max(0.0);

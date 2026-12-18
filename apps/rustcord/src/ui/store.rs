@@ -11,7 +11,7 @@ use crate::features::StorePage;
 use crate::style::{bold_font, icon, icon_font, overlay, Theme};
 use discord::commerce::{Quest, ShopProduct};
 use eframe::egui::{
-    self, pos2, vec2, Align2, CentralPanel, Color32, FontId, Frame, Margin, Rect, Response, RichText, ScrollArea, Sense, Stroke,
+    self, pos2, vec2, Align2, CentralPanel, Color32, FontId, Frame, Margin, Rect, Response, RichText, Sense, Stroke,
     TopBottomPanel, Ui,
 };
 
@@ -320,7 +320,7 @@ impl RustCord {
                 .collect();
             // Ones you've started first, like Discord's "Suggested".
             quests.sort_by_key(|q| (!(q.enrolled() && !q.completed()), q.completed()));
-            ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            crate::ui::scroll::vertical().auto_shrink([false, false]).show(ui, |ui| {
                 ui.add_space(24.0);
                 if !claimed_tab {
                     if let Some(a) = orbs_banner(ui) {
@@ -436,7 +436,7 @@ impl RustCord {
                 shop.categories.iter().flat_map(|c| c.products.iter()).filter(move |p| seen.insert(p.sku_id))
             };
             let query = view.search.trim().to_lowercase();
-            ScrollArea::vertical().id_salt(("shop_page", view.tab, view.collection)).auto_shrink([false, false]).show(ui, |ui| {
+            crate::ui::scroll::vertical().id_salt(("shop_page", view.tab, view.collection)).auto_shrink([false, false]).show(ui, |ui| {
                 ui.add_space(24.0);
                 let w = ui.available_width();
                 if !query.is_empty() {

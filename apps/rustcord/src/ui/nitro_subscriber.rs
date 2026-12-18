@@ -25,7 +25,7 @@ use crate::features::StorePage;
 use crate::i18n::{tr, trf};
 use crate::style::{bold_font, icon, icon_font, medium, Theme};
 use chrono::{DateTime, Datelike, Local, Months, TimeZone};
-use eframe::egui::{self, pos2, text::LayoutJob, vec2, Align2, Color32, FontId, Id, Mesh, Pos2, Rect, ScrollArea, Sense, Stroke, TextFormat, Ui, UiBuilder};
+use eframe::egui::{self, pos2, text::LayoutJob, vec2, Align2, Color32, FontId, Id, Mesh, Pos2, Rect, Sense, Stroke, TextFormat, Ui, UiBuilder};
 use serde_json::Value;
 
 /// The Orbs the Nitro program gives (the tag it's kept under in `api_results`).
@@ -538,7 +538,7 @@ impl RustCord {
         let page = ui.max_rect();
         ui.painter().rect_filled(page, 0.0, t.bg_primary);
         let mut go = None;
-        let out = ScrollArea::vertical().id_salt("nitro_subscriber").auto_shrink([false, false]).show(ui, |ui| {
+        let out = crate::ui::scroll::vertical().id_salt("nitro_subscriber").auto_shrink([false, false]).show(ui, |ui| {
             ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
             let w = ui.available_width();
             let col = (w - 80.0).clamp(320.0, COLUMN);

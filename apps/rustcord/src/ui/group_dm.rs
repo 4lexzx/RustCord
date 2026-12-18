@@ -10,7 +10,7 @@ use crate::i18n::{tr, trf};
 use crate::app::RustCord;
 use crate::style::{bold_font, icon, icon_font, medium, overlay, rgba};
 use discord::model::{channel_kind, Id, User};
-use eframe::egui::{self, pos2, vec2, Align2, Color32, CursorIcon, FontId, Key, Margin, Modifiers, Rect, ScrollArea, Sense, Stroke, TextEdit, Ui};
+use eframe::egui::{self, pos2, vec2, Align2, Color32, CursorIcon, FontId, Key, Margin, Modifiers, Rect, Sense, Stroke, TextEdit, Ui};
 use serde_json::json;
 
 /// Discord's limit: ten people in a group DM, you included.
@@ -103,7 +103,7 @@ impl RustCord {
         let me = self.store.me_id();
         let mut open: Option<(User, egui::Pos2)> = None;
         let mut invite = false;
-        ScrollArea::vertical().id_salt(("group_members", ch.0)).auto_shrink([false, false]).show(ui, |ui| {
+        crate::ui::scroll::vertical().id_salt(("group_members", ch.0)).auto_shrink([false, false]).show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             ui.add_space(20.0);
             let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 18.0), Sense::hover());
@@ -547,7 +547,7 @@ impl RustCord {
 
             // The friends.
             let list_h = if fresh { 488.0 } else { 340.0 };
-            ScrollArea::vertical().id_salt("group_invite_list").max_height(list_h).min_scrolled_height(list_h.min(48.0 * candidates.len().max(1) as f32)).show(ui, |ui| {
+            crate::ui::scroll::vertical().id_salt("group_invite_list").max_height(list_h).min_scrolled_height(list_h.min(48.0 * candidates.len().max(1) as f32)).show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 if candidates.is_empty() {
                     let (r, _) = ui.allocate_exact_size(vec2(DIALOG_W, 48.0), Sense::hover());

@@ -14,7 +14,7 @@ use discord::model::permissions::{MANAGE_CHANNELS, MANAGE_GUILD, MANAGE_ROLES, V
 use discord::model::{channel_kind, GuildEmoji, Id, PermissionOverwrite, User};
 use eframe::egui::{
     self, epaint::Shadow, pos2, text::LayoutJob, vec2, Align, Align2, Color32, CursorIcon,
-    FontId, Frame, Key, Label, Layout, Margin, Order, Rect, Response, RichText, Rounding, ScrollArea, Sense, Stroke,
+    FontId, Frame, Key, Label, Layout, Margin, Order, Rect, Response, RichText, Rounding, Sense, Stroke,
     TextEdit, TextFormat, Ui, UiBuilder, Vec2, WidgetText,
 };
 use reqwest::Method;
@@ -1845,7 +1845,7 @@ impl RustCord {
             ui.painter().rect_filled(content, 0.0, t.bg_primary);
 
             let mut sui = ui.new_child(UiBuilder::new().max_rect(side).layout(Layout::top_down(Align::Min)));
-            ScrollArea::vertical().id_salt("ss_sidebar").auto_shrink([false, false]).drag_to_scroll(false).show(&mut sui, |ui| {
+            crate::ui::scroll::vertical().id_salt("ss_sidebar").auto_shrink([false, false]).drag_to_scroll(false).show(&mut sui, |ui| {
                 ui.add_space(60.0);
                 ui.horizontal(|ui| {
                     ui.add_space((side_w - 218.0).max(0.0) + 20.0 - ui.spacing().item_spacing.x);
@@ -1860,7 +1860,7 @@ impl RustCord {
 
             let mut cui = ui.new_child(UiBuilder::new().max_rect(content).layout(Layout::top_down(Align::Min)));
             let key = (st.page, st.role_sel.is_some());
-            let mut content_scroll = ScrollArea::vertical().id_salt(("ss_content", key)).auto_shrink([false, false]).drag_to_scroll(false);
+            let mut content_scroll = crate::ui::scroll::vertical().id_salt(("ss_content", key)).auto_shrink([false, false]).drag_to_scroll(false);
             if st.drawn.replace(key) != Some(key) {
                 content_scroll = content_scroll.vertical_scroll_offset(0.0);
             }
@@ -3570,7 +3570,7 @@ fn add_overwrite_popover(
                         ui.painter().text(r.right_center() - vec2(8.0, 0.0), Align2::RIGHT_CENTER, tr(tag), FontId::proportional(12.0), t.text_muted);
                         (r, resp)
                     };
-                    ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
+                    crate::ui::scroll::vertical().max_height(300.0).show(ui, |ui| {
                         let roles: Vec<_> = roles.iter().filter(|r| q.is_empty() || r.name.to_lowercase().contains(&q)).collect();
                         let members: Vec<_> = members
                             .iter()
