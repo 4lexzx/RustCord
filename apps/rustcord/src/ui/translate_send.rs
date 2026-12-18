@@ -55,9 +55,22 @@ fn on_send(outgoing: Option<&Outgoing>, text: &str, kept: &[Range<usize>]) -> On
     match outgoing {
         _ if as_is => OnSend::Send,
         Some(o) if o.ready(text) => OnSend::Send,
-        Some(o) if o.translating(text) => OnSend::Wait,
+        // (Its translation shown only just now: not yet.)
+        Some(o) if o.translating(text) || o.holds(text) => OnSend::Wait,
         _ => OnSend::Translate,
     }
+}
+
+/// Whether this frame's Enter is only a held key repeating: that sends
+/// nothing a translation brought in.
+fn enter_held(ctx: &egui::Context) -> bool {
+    ctx.input(|i| {
+        let enters = || i.events.iter().filter_map(|e| match e {
+            egui::Event::Key { key: egui::Key::Enter, pressed: true, repeat, .. } => Some(*repeat),
+            _ => None,
+        });
+        enters().next().is_some() && enters().all(|repeat| repeat)
+    })
 }
 
 /// The message box's id, as `composer` makes it.
@@ -206,7 +219,7 @@ impl RustCord {
         let (from, to) = plugin::send_languages(settings);
         let kept = self.mention_spans(text, ch);
         match on_send(self.translator.outgoing(ch), text, &kept) {
-            OnSend::Send => false,
+            OnSend::Send => self.translator.outgoing(ch).is_some_and(|o| o.holds(text)) && enter_held(&self.ctx),
             OnSend::Wait => true,
             OnSend::Translate => {
                 self.translator
@@ -423,6 +436,11 @@ impl RustCord {
     /// Vencord's Translate modal: the languages messages are translated
     /// from and into, both ways, then the Auto Translate switch.
     pub(super) fn translate_modal_ui(&mut self, ctx: &egui::Context) {
+        // (Auto Translate turned off anywhere, the plugin with it: what was
+        // on its way stays out of every box, shown or not.)
+        if self.translator.any_outgoing() && !self.auto_translate() {
+            self.translator.forget_all_outgoing();
+        }
         if !modal_open(ctx) {
             return;
         }
@@ -568,6 +586,8 @@ mod tests {
             "not in the box yet"
         );
         assert_eq!(o.settle("bom dia"), Settle::Put("good morning".into()));
+        assert_eq!(on_send(Some(&o), "good morning", &[]), OnSend::Wait, "not in the frame it comes in");
+        o.shown_a_while();
         assert_eq!(on_send(Some(&o), "good morning", &[]), OnSend::Send);
         assert_eq!(
             on_send(Some(&o), "good morning, all", &[]),
@@ -581,6 +601,8 @@ mod tests {
             "a failure is tried again, never sent"
         );
         o.state = State::Same("en");
+        assert_eq!(o.settle("bom dia"), Settle::Keep);
+        o.shown_a_while();
         assert_eq!(
             on_send(Some(&o), "bom dia", &[]),
             OnSend::Send,
