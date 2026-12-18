@@ -105,6 +105,7 @@ pub mod voice_notice;
 pub mod updates;
 pub mod typed_shortcuts;
 pub mod toast;
+mod translate_send;
 pub mod voice_message;
 
 use crate::app::{RustCord, Screen};
@@ -619,6 +620,7 @@ impl RustCord {
         self.plus_menu_ui(ctx);
         self.poll_dialog_ui(ctx);
         self.schedule_dialog_ui(ctx);
+        self.translate_modal_ui(ctx);
         self.expression_picker_ui(ctx);
         self.app_launcher_ui(ctx);
         self.mention_list_ui(ctx);

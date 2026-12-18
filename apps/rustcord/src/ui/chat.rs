@@ -6058,6 +6058,7 @@ impl RustCord {
 
         self.command_bar(ui, ch);
         self.schedule_bar(ui, ch);
+        self.translate_bar(ui, ch);
 
         let id = egui::Id::new(("composer", ch.0));
         if std::mem::take(&mut self.compose.focus_composer) {
@@ -6205,6 +6206,7 @@ impl RustCord {
 
         let has_uploads = self.uploads.get(&ch).is_some_and(|u| !u.is_empty());
         let mic = self.voice_message_button_shown(ch, channel, has_uploads);
+        let translate = self.translate_button_shown();
         let (mut plus, mut emoji_at, mut upload_action, mut gif_at) = (None, None, None, None);
         let (mut gift, mut sticker_at) = (false, None);
         // The GIF / sticker / emoji buttons (clicks there toggle the picker).
@@ -6268,7 +6270,7 @@ impl RustCord {
 
                     // Gift, GIF, sticker, emoji and Apps sit on the right: 32 px
                     // buttons 8 px apart, 12 px from the edge.
-                    let buttons = if condensed { 3.0 } else { 5.0 } + if self.prefs.send_button { 1.0 } else { 0.0 };
+                    let buttons = if condensed { 3.0 } else { 5.0 } + if self.prefs.send_button { 1.0 } else { 0.0 } + if translate { 1.0 } else { 0.0 };
                     let mic_room = if mic { super::voice_message::ROOM } else { 0.0 };
                     let w = (ui.available_width() - (buttons * 40.0 + 12.0) - mic_room).max(60.0);
                     // Emoji show as pictures while you type, like Discord: the
@@ -6413,6 +6415,11 @@ impl RustCord {
                         (r, b.on_hover_cursor(egui::CursorIcon::PointingHand))
                     };
 
+                    // The Translate plugin's button (Vencord's chat bar buttons come first).
+                    if translate {
+                        self.translate_button(ui, ch);
+                    }
+
                     // Gift button: a gift box (opens Nitro gifting).
                     let (r, b) = button(ui, true);
                     let c = if b.hovered() { t.interactive_hover } else { t.interactive_normal };
@@ -6548,6 +6555,8 @@ impl RustCord {
                 // (beside a Nitro ad RustCord leaves out); with it, only the alert.
                 let upload = (limit < 4000 && self.may_attach(ch)).then_some(ch);
                 self.compose.too_long = Some((len, limit, upload));
+            } else if self.hold_for_translation(ch, &text) {
+                // (Auto Translate: the translation goes in the box first, see translate_send.)
             } else if self.compose.schedule.is_some_and(|(c, _)| c == ch) {
                 if !text.is_empty() {
                     draft.clear();
@@ -6667,7 +6676,8 @@ impl RustCord {
             || self.emoji_picker.is_some()
             || self.compose.new_thread.is_some()
             || self.thread_dialog_open()
-            || self.compose.too_long.is_some();
+            || self.compose.too_long.is_some()
+            || super::translate_send::modal_open(ui.ctx());
         if nothing_focused && !overlay && self.editing.is_none() && self.context_menu.is_none() && self.msg_focus.msg.is_none() {
             ui.memory_mut(|m| m.request_focus(id));
         }

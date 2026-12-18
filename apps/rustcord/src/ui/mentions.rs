@@ -19,6 +19,7 @@ use crate::store::ListItem;
 use discord::model::{channel_kind, Id, User};
 use eframe::egui::{self, pos2, vec2, Align2, Color32, FontId, Key, Order, Rect, Sense, Stroke};
 use std::collections::HashSet;
+use std::ops::Range;
 
 const MENTION_EVERYONE: u64 = 1 << 17;
 /// Discord lists at most this many members, then the roles.
@@ -180,15 +181,29 @@ impl Entry {
 /// whole word, and code spans are left alone.
 fn replace_names(text: &str, sigil: char, names: &[(String, String)]) -> String {
     let mut out = String::with_capacity(text.len());
+    let mut at = 0;
+    for (span, mention) in find_names(text, sigil, names) {
+        out.push_str(&text[at..span.start]);
+        out.push_str(mention);
+        at = span.end;
+    }
+    out.push_str(&text[at..]);
+    out
+}
+
+/// Where [`replace_names`] finds its names in `text` (the sigil included),
+/// and the mention each makes.
+fn find_names<'a>(text: &str, sigil: char, names: &'a [(String, String)]) -> Vec<(Range<usize>, &'a str)> {
+    let mut found = Vec::new();
     let mut code = false;
     let mut prev: Option<char> = None;
-    let mut rest = text;
-    while let Some(c) = rest.chars().next() {
+    let mut i = 0;
+    while let Some(c) = text[i..].chars().next() {
         if c == '`' {
             code = !code;
         }
-        if c == sigil && !code && prev.map_or(true, char::is_whitespace) {
-            let after = &rest[1..];
+        if c == sigil && !code && prev.is_none_or(char::is_whitespace) {
+            let after = &text[i + 1..];
             let hit = names
                 .iter()
                 .filter(|(name, _)| {
@@ -198,17 +213,17 @@ fn replace_names(text: &str, sigil: char, names: &[(String, String)]) -> String 
                 })
                 .max_by_key(|(name, _)| name.len());
             if let Some((name, mention)) = hit {
-                out.push_str(mention);
+                let end = i + 1 + name.len();
+                found.push((i..end, mention.as_str()));
                 prev = name.chars().last();
-                rest = &after[name.len()..];
+                i = end;
                 continue;
             }
         }
-        out.push(c);
         prev = Some(c);
-        rest = &rest[c.len_utf8()..];
+        i += c.len_utf8();
     }
-    out
+    found
 }
 
 impl RustCord {
@@ -472,17 +487,36 @@ impl RustCord {
     /// "#channel" turned into mentions Discord delivers (`<@id>`, `<@&id>`,
     /// `<#id>`).
     pub fn resolve_mentions(&self, text: &str, ch: Id) -> String {
-        let text = if text.contains('#') {
-            let names: Vec<(String, String)> =
-                self.channel_pool(ch).iter().map(|c| (c.name.clone().unwrap_or_default(), format!("<#{}>", c.id))).collect();
-            replace_names(text, '#', &names)
-        } else {
-            text.to_string()
-        };
+        let text = if text.contains('#') { replace_names(text, '#', &self.channel_names(ch)) } else { text.to_string() };
         let text = text.as_str();
         if !text.contains('@') {
             return text.to_string();
         }
+        replace_names(text, '@', &self.mention_names(ch))
+    }
+
+    /// Where `text`'s "@name" and "#channel" are, as `resolve_mentions`
+    /// finds them (byte ranges, in order): what a translation keeps as it is.
+    pub fn mention_spans(&self, text: &str, ch: Id) -> Vec<Range<usize>> {
+        let mut spans: Vec<Range<usize>> = Vec::new();
+        if text.contains('#') {
+            spans.extend(find_names(text, '#', &self.channel_names(ch)).into_iter().map(|(span, _)| span));
+        }
+        if text.contains('@') {
+            spans.extend(find_names(text, '@', &self.mention_names(ch)).into_iter().map(|(span, _)| span));
+        }
+        spans.sort_by_key(|s| s.start);
+        spans
+    }
+
+    /// "#channel" names in `ch` and their mentions.
+    fn channel_names(&self, ch: Id) -> Vec<(String, String)> {
+        self.channel_pool(ch).iter().map(|c| (c.name.clone().unwrap_or_default(), format!("<#{}>", c.id))).collect()
+    }
+
+    /// "@name" names in `ch` (people, roles, @everyone / @here and games
+    /// picked) and their mentions.
+    fn mention_names(&self, ch: Id) -> Vec<(String, String)> {
         let mut names: Vec<(String, String)> = self.mention_pool(ch).iter().map(|(u, _)| (user_tag(u), format!("<@{}>", u.id))).collect();
         let guild = self.store.channels.get(&ch).and_then(|c| c.guild_id).and_then(|g| self.store.guilds.get(&g));
         if let Some(g) = guild {
@@ -495,7 +529,7 @@ impl RustCord {
         // Games picked from "@game": Discord's `<@$id>`. (Last: a game
         // picked wins over a name as long.)
         names.extend(self.compose.games.picked.iter().map(|(name, id)| (name.clone(), format!("<@${id}>"))));
-        replace_names(text, '@', &names)
+        names
     }
 
     /// Arrows / Enter / Tab / Escape for the list, taken before the message
@@ -869,7 +903,7 @@ impl RustCord {
 
 #[cfg(test)]
 mod tests {
-    use super::{inline_at, query_at, reaction_at, replace_names, whole_word};
+    use super::{find_names, inline_at, query_at, reaction_at, replace_names, whole_word};
 
     #[test]
     fn plus_colon_at_the_start_asks_for_a_reaction() {
@@ -945,5 +979,13 @@ mod tests {
         assert_eq!(replace_names("<@1> @everyone @nobody", '@', &names), "<@1> @everyone @nobody");
         let channels = vec![("general".to_string(), "<#7>".to_string()), ("general-chat".to_string(), "<#8>".to_string())];
         assert_eq!(replace_names("go to #general or #general-chat, not a#general", '#', &channels), "go to <#7> or <#8>, not a#general");
+    }
+
+    #[test]
+    fn typed_names_are_found_where_they_are() {
+        let names = vec![("Mod Team".to_string(), "<@&3>".to_string()), ("élan".to_string(), "<@5>".to_string())];
+        let text = "olá @Mod Team e @élan, `@élan`";
+        let spans: Vec<_> = find_names(text, '@', &names).into_iter().map(|(s, m)| (&text[s], m)).collect();
+        assert_eq!(spans, [("@Mod Team", "<@&3>"), ("@élan", "<@5>")]);
     }
 }
