@@ -3175,6 +3175,18 @@ impl Store {
             .map(|r| crate::ui::custom_color(r.color))
     }
 
+    /// The gradient (or holographic) colours of the role that colours the
+    /// name (the one [`Self::role_color`] takes). Discord paints them only
+    /// in servers with Enhanced Role Styles (ENHANCED_ROLE_COLORS); elsewhere
+    /// the name keeps the first colour.
+    pub fn role_gradient(&self, guild: Option<Id>, roles: &[Id]) -> Option<discord::model::RoleColors> {
+        let g = &self.guilds.get(&guild?)?.guild;
+        if !g.has_feature("ENHANCED_ROLE_COLORS") {
+            return None;
+        }
+        g.roles.iter().filter(|r| r.color != 0 && roles.contains(&r.id)).max_by_key(|r| r.position)?.gradient()
+    }
+
     /// Role icon (image or Unicode emoji) of the highest role that has one.
     pub fn role_icon(&self, guild: Option<Id>, roles: &[Id]) -> Option<String> {
         let g = self.guilds.get(&guild?)?;
