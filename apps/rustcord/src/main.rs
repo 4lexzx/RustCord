@@ -10,6 +10,7 @@ mod quest_video;
 mod registry;
 mod rgb;
 mod rpc;
+mod soundcloud;
 mod saved;
 mod sensitive;
 mod tray;

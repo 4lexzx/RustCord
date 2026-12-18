@@ -644,12 +644,12 @@ fn customize(ui: &mut Ui, t: &Theme, store: &Store, gid: Id, q: &Questions) -> O
                 label.push_str(&o.title);
             }
             let width = ui.available_width();
-            egui::ComboBox::from_id_salt(("answers", gid, p.id)).selected_text(label).width(width).show_ui(ui, |ui| {
-                ui.set_width((width - 24.0).max(64.0));
+            // (Discord's select, which scrolls like every other list here.)
+            super::select::Select::from_id_salt(("answers", gid, p.id)).selected_text(label).width(width).height(320.0).show_ui(ui, |ui| {
                 if let Some(a) = choices(ui, t, q, index) {
                     action = Some(a);
                     if p.single_select {
-                        ui.close_menu();
+                        ui.memory_mut(|m| m.close_popup());
                     }
                 }
             });

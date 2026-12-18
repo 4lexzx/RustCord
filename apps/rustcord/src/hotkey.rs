@@ -10,11 +10,15 @@
 //! parked until one is set.
 
 use std::sync::atomic::{AtomicU32, AtomicU8, Ordering};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 /// The Push-to-Talk key (a Windows virtual-key code); 0 = voice activity.
 static PTT_KEY: AtomicU32 = AtomicU32::new(0);
+/// Held while the input mode changes, and while the key thread tells the
+/// voice engine to send or not: so a send can't land after the switch back
+/// to voice activity.
+static PTT_MODE: Mutex<()> = Mutex::new(());
 /// The key thread, once started (`None` if it couldn't start).
 static WATCHER: OnceLock<Option<std::thread::Thread>> = OnceLock::new();
 
@@ -45,9 +49,12 @@ impl Toggle {
 static TOGGLE_KEYS: [AtomicU32; 4] = [AtomicU32::new(0), AtomicU32::new(0), AtomicU32::new(0), AtomicU32::new(0)];
 /// Toggle keybinds pressed since RustCord's frame last looked ([`Toggle::bit`]s).
 static PRESSED: AtomicU8 = AtomicU8::new(0);
-/// Push to Talk went on (1) or off (2) since RustCord's frame last looked
-/// (0: no change), for Discord's PTT Activate / PTT Deactivate sounds.
-static PTT_EDGE: AtomicU8 = AtomicU8::new(0);
+/// Push to Talk went on (`true`) or off since RustCord's frame last looked,
+/// in order and when, for Discord's PTT Activate / PTT Deactivate sounds.
+static PTT_EDGES: Mutex<Vec<(bool, Instant)>> = Mutex::new(Vec::new());
+/// An edge older than this when the frame looks is dropped: a window that
+/// drew no frames for a while mustn't play sounds from back then.
+const EDGE_STALE: Duration = Duration::from_millis(300);
 /// RustCord's window, woken when a toggle keybind is pressed.
 static CTX: OnceLock<eframe::egui::Context> = OnceLock::new();
 
@@ -75,13 +82,23 @@ pub fn take_toggles() -> Pressed {
     Pressed(PRESSED.swap(0, Ordering::AcqRel))
 }
 
-/// Push to Talk since the last call: `Some(true)` it went on, `Some(false)`
-/// off (the latest change only).
-pub fn take_push_to_talk_change() -> Option<bool> {
-    match PTT_EDGE.swap(0, Ordering::AcqRel) {
-        1 => Some(true),
-        2 => Some(false),
-        _ => None,
+/// Push to Talk's changes since the last call, in order: `true` it went
+/// on, `false` off (only recent ones).
+pub fn take_push_to_talk_changes() -> Vec<bool> {
+    let edges = std::mem::take(&mut *PTT_EDGES.lock().unwrap_or_else(|e| e.into_inner()));
+    edges.into_iter().filter(|(_, at)| at.elapsed() < EDGE_STALE).map(|(on, _)| on).collect()
+}
+
+fn push_edge(on: bool) {
+    let mut edges = PTT_EDGES.lock().unwrap_or_else(|e| e.into_inner());
+    // (Only the last few: nobody looked for a while.)
+    if edges.len() >= 8 {
+        edges.remove(0);
+    }
+    edges.push((on, Instant::now()));
+    drop(edges);
+    if let Some(ctx) = CTX.get() {
+        ctx.request_repaint();
     }
 }
 
@@ -175,6 +192,13 @@ pub fn toggle_combo_pressed() -> Option<(u32, u32)> {
     }
 }
 
+/// Whether a press of one toggle shortcut would also set off the other: the
+/// same key with the same modifiers, or the same mouse button when either is
+/// set on its own (which counts with any modifiers held).
+pub fn combos_overlap(a: (u32, u32), b: (u32, u32)) -> bool {
+    a.0 == b.0 && (a.1 == b.1 || (is_mouse_button(a.0) && (a.1 == 0 || b.1 == 0)))
+}
+
 /// Whether `vk` is the Push-to-Talk key right now.
 pub fn is_push_to_talk(vk: u32) -> bool {
     vk != 0 && PTT_KEY.load(Ordering::Acquire) == vk
@@ -239,6 +263,7 @@ pub fn name(vk: u32) -> String {
 /// that key is held; `None` goes back to voice activity.
 pub fn set_push_to_talk(key: Option<u32>) {
     let key = key.filter(|k| *k != 0);
+    let _mode = PTT_MODE.lock().unwrap_or_else(|e| e.into_inner());
     let before = PTT_KEY.swap(key.unwrap_or(0), Ordering::AcqRel);
     if key.is_none() {
         voice::set_push_to_talk(None);
@@ -272,21 +297,34 @@ fn wake_watcher() {
 fn watch() {
     let mut released_at: Option<Instant> = None;
     let mut sending = false;
-    // Toggle keys that were down at the last look ([`Toggle::bit`]s).
+    // Toggle keys that were down at the last look ([`Toggle::bit`]s), and
+    // the shortcuts they were looked at with.
     let mut down = 0u8;
+    let mut seen = [None; 4];
     loop {
         let ptt = PTT_KEY.load(Ordering::Acquire);
         let toggles = toggle_keys();
+        // A shortcut just set (or changed) counts only once its key has been
+        // let go: recording it ends while the key is still held.
+        for (which, combo) in toggles {
+            if seen[which.index()] != combo {
+                seen[which.index()] = combo;
+                down |= which.bit();
+            }
+        }
+        if ptt == 0 && sending {
+            // Push to Talk switched off while its key was held.
+            sending = false;
+            push_edge(false);
+        }
         if ptt == 0 && toggles.iter().all(|(_, combo)| combo.is_none()) {
-            (sending, released_at, down) = (false, None, 0);
+            (released_at, down) = (None, 0);
             // (Unparked by set_push_to_talk / set_toggle_keys; a wake-up with
             // nothing set just parks again.)
             std::thread::park();
             continue;
         }
-        if ptt == 0 {
-            sending = false;
-        } else {
+        if ptt != 0 {
             let want = if pressed(ptt) {
                 released_at = None;
                 true
@@ -295,14 +333,13 @@ fn watch() {
                 sending && since.elapsed() < Duration::from_millis(RELEASE_MS)
             };
             if want != sending {
-                sending = want;
-                // (Checked again: the mode may have changed while RustCord looked.)
+                // (Checked again under the lock: the mode may have changed
+                // while RustCord looked.)
+                let _mode = PTT_MODE.lock().unwrap_or_else(|e| e.into_inner());
                 if PTT_KEY.load(Ordering::Acquire) != 0 {
+                    sending = want;
                     voice::set_push_to_talk(Some(sending));
-                    PTT_EDGE.store(if sending { 1 } else { 2 }, Ordering::Release);
-                    if let Some(ctx) = CTX.get() {
-                        ctx.request_repaint();
-                    }
+                    push_edge(sending);
                 }
             }
         }

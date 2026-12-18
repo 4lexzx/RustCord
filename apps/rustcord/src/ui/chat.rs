@@ -127,6 +127,8 @@ pub enum UiAction {
     OpenUrl(String),
     /// A text attachment's preview wants its file (the first 50 KB).
     FetchTextPreview(String),
+    /// A Spotify link's card wants its player page (`spotify_card`).
+    FetchSpotifyPage(String),
     /// "View whole file" on a text attachment's preview.
     TextPreviewFull(Attachment, super::text_preview::View),
     /// "Join" on someone's Spotify invite: listen along with them.
@@ -2198,6 +2200,7 @@ impl RustCord {
             }
             UiAction::OpenUrl(url) => super::leaving::open_link(&self.ctx, &url),
             UiAction::FetchTextPreview(url) => self.fetch_text_preview(url),
+            UiAction::FetchSpotifyPage(src) => self.fetch_spotify_page(src),
             UiAction::TextPreviewFull(a, view) => self.open_text_preview(a, view),
             UiAction::ListenAlong(user) => {
                 if !self.listen_along.as_ref().is_some_and(|(u, _)| *u == user) {
@@ -3516,14 +3519,25 @@ impl RustCord {
         const INSET: f32 = 3.0;
         // Discord's separator: 1 × 24 px with 4 px either side.
         const SEPARATOR: f32 = 9.0;
+        let clip = ui.clip_rect();
+        let bar_width = |tools: &[Tool]| tools.iter().map(|tool| if matches!(tool, Tool::Separator) { SEPARATOR } else { CELL }).sum::<f32>() + 2.0 * INSET;
+        // Too wide for the list (a narrow window, Shift's extra buttons):
+        // the first buttons go (More, last, still has them all).
+        while tools.len() > 1 && bar_width(&tools) > clip.width() - 4.0 {
+            tools.remove(0);
+            while tools.len() > 1 && matches!(tools[0], Tool::Separator) {
+                tools.remove(0);
+            }
+        }
         let widths: Vec<f32> = tools.iter().map(|tool| if matches!(tool, Tool::Separator) { SEPARATOR } else { CELL }).collect();
-        let width = widths.iter().sum::<f32>() + 2.0 * INSET;
-        let top = (rect.top() - 25.0).max(ui.clip_rect().top() + 2.0);
+        let width = bar_width(&tools);
+        // Inside the list, also for a row cut off at its bottom.
+        let top = (rect.top() - 25.0).min(clip.bottom() - CELL - 2.0 * INSET - 2.0).max(clip.top() + 2.0);
         // From the visible edge of the list: a row can reach past it (under
         // the scrollbar, or wider than a narrow window), which cut the bar's
         // last buttons off.
-        let right = rect.right().min(ui.clip_rect().right());
-        let left = (right - 16.0 - width).max(ui.clip_rect().left());
+        let right = rect.right().min(clip.right());
+        let left = (right - 16.0 - width).max(clip.left());
         let bar = Rect::from_min_size(pos2(left, top), vec2(width, CELL + 2.0 * INSET));
         self.hover_toolbar.set(Some((id, bar)));
 

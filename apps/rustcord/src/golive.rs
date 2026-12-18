@@ -181,8 +181,8 @@ pub struct GoLiveUi {
     /// Go Live waits for the desktop's own screen picker.
     pub picking: Option<Picking>,
     /// Toggle Screen Share looks for the window of the game you're playing:
-    /// the call it was pressed in, and the answer.
-    pub game_window: Option<(Id, std::sync::mpsc::Receiver<Option<voice::ScreenSource>>)>,
+    /// the call it was pressed in (its `VoiceSession::gen`), and the answer.
+    pub game_window: Option<(u64, std::sync::mpsc::Receiver<Option<voice::ScreenSource>>)>,
     /// The call's "Show New Message Previews".
     pub message_previews: MessagePreviews,
 }
@@ -500,8 +500,10 @@ impl RustCord {
             self.stop_go_live();
             return;
         }
-        let Some(channel) = self.voice.as_ref().filter(|_| self.can_go_live() && self.golive_ui.game_window.is_none()).map(|v| v.channel) else { return };
-        let Some(exe) = self.games.playing.as_ref().map(|p| p.exe.clone()) else {
+        // (A search left from an earlier call doesn't hold this one up.)
+        let searching = |gen: u64| self.golive_ui.game_window.as_ref().is_some_and(|(g, _)| *g == gen);
+        let Some(gen) = self.voice.as_ref().filter(|v| self.can_go_live() && !searching(v.gen)).map(|v| v.gen) else { return };
+        let Some(pid) = self.games.playing.as_ref().map(|p| p.pid) else {
             log::info!("go live: Toggle Screen Share pressed, but no game is recognised");
             return;
         };
@@ -509,17 +511,17 @@ impl RustCord {
         let ctx = self.ctx.clone();
         // Listing the windows takes a moment: off the UI thread.
         let spawned = std::thread::Builder::new().name("rustcord-game-window".into()).spawn(move || {
-            let found = voice::screen_sources().ok().and_then(|list| list.into_iter().find(|s| s.is_window && crate::games::window_exe(&s.id).is_some_and(|e| e == exe)));
+            let found = voice::screen_sources().ok().and_then(|list| list.into_iter().find(|s| s.is_window && crate::games::window_pid(&s.id) == Some(pid)));
             let _ = tx.send(found);
             ctx.request_repaint();
         });
         if spawned.is_ok() {
-            self.golive_ui.game_window = Some((channel, rx));
+            self.golive_ui.game_window = Some((gen, rx));
         }
     }
 
     /// Toggle Screen Share's search answered: stream the game's window if
-    /// you're still in that call and not live yet.
+    /// you're still in the same call (not one joined since) and not live yet.
     fn game_window_found(&mut self) {
         let Some(answer) = self.golive_ui.game_window.as_ref().and_then(|(_, rx)| match rx.try_recv() {
             Ok(answer) => Some(answer),
@@ -528,12 +530,12 @@ impl RustCord {
         }) else {
             return;
         };
-        let Some((channel, _)) = self.golive_ui.game_window.take() else { return };
+        let Some((gen, _)) = self.golive_ui.game_window.take() else { return };
         let Some(source) = answer else {
             log::info!("go live: the game you're playing has no window to stream");
             return;
         };
-        if !self.can_go_live() || self.voice.as_ref().is_none_or(|v| v.channel != channel) {
+        if !self.can_go_live() || self.voice.as_ref().is_none_or(|v| v.gen != gen) {
             return;
         }
         // The Go Live window's settings as it would open with them.
@@ -775,6 +777,7 @@ impl RustCord {
         self.stop_watching();
         self.share_picker = None;
         self.golive_ui.picking = None;
+        self.golive_ui.game_window = None;
     }
 
     // ---- gateway ------------------------------------------------------------------

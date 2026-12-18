@@ -530,6 +530,15 @@ pub struct LocalPrefs {
     /// UI zoom (1.0 = 100%).
     pub zoom: f32,
     pub reduced_motion: bool,
+    /// Process Viewer → High Performance Mode: nothing animates (Reduced
+    /// Motion, and menus don't ease in), animated emoji stay still, stickers
+    /// move only when pointed at, and players load only when pressed (no
+    /// Spotify player pages, no webview made ahead on a hover). Your Discord
+    /// settings themselves stay as they are.
+    pub high_performance: bool,
+    /// Activity Privacy → "Listening to SoundCloud": what SoundCloud plays
+    /// in a browser shows in your presence (`crate::soundcloud`). On by default.
+    pub soundcloud_status: bool,
     /// Settings → Language & Time → Time format: 1 12-hour, 2 24-hour, else
     /// Auto (the language's own clock, Discord's default). None until chosen.
     pub time_format: Option<u8>,
@@ -769,7 +778,7 @@ impl LocalPrefs {
 
 impl Default for LocalPrefs {
     fn default() -> Self {
-        Self { zoom: 1.0, reduced_motion: false, time_format: None, hour24: false, sidebar_width: crate::ui::SIDEBAR_DEFAULT, theme_color: None,
+        Self { zoom: 1.0, reduced_motion: false, high_performance: false, soundcloud_status: true, time_format: None, hour24: false, sidebar_width: crate::ui::SIDEBAR_DEFAULT, theme_color: None,
             spellcheck: true,
             self_mute: false,
             self_deaf: false,
@@ -995,8 +1004,9 @@ pub fn own_zoom_keys(ctx: &egui::Context) {
 pub fn apply_prefs(prefs: &LocalPrefs) {
     use std::sync::atomic::Ordering::Relaxed;
     let reduced = if prefs.reduced_motion_sync { !crate::tray::system_animations() } else { prefs.reduced_motion };
-    crate::ui::REDUCED_MOTION.store(reduced, Relaxed);
-    crate::ui::motion::ENABLED.store(prefs.open_animations, Relaxed);
+    crate::ui::HIGH_PERFORMANCE.store(prefs.high_performance, Relaxed);
+    crate::ui::REDUCED_MOTION.store(reduced || prefs.high_performance, Relaxed);
+    crate::ui::motion::ENABLED.store(prefs.open_animations && !prefs.high_performance, Relaxed);
     crate::ui::CHAT_TEXT.store(prefs.chat_font_size.clamp(12.0, 24.0).to_bits(), Relaxed);
     crate::ui::GROUP_SPACING.store(prefs.group_spacing.clamp(0.0, 24.0).to_bits(), Relaxed);
     crate::ui::UNDERLINE_LINKS.store(prefs.underline_links, Relaxed);
@@ -1017,7 +1027,13 @@ pub fn apply_prefs(prefs: &LocalPrefs) {
     crate::diagnostics::set_debug(prefs.debug_logging);
     crate::dates::set_clock(prefs.clock());
     crate::spellcheck::ENABLED.store(prefs.spellcheck, Relaxed);
-    crate::ui::STICKER_ANIM.store(prefs.animate_stickers.min(2), Relaxed);
+    crate::ui::STICKER_ANIM.store(sticker_animation(prefs.animate_stickers, prefs.high_performance), Relaxed);
+}
+
+/// Discord's "Play sticker animations" (0 always, 1 on hover, 2 never) as
+/// RustCord follows it: High Performance Mode plays them on hover at most.
+pub fn sticker_animation(setting: u8, high_performance: bool) -> u8 {
+    setting.min(2).max(u8::from(high_performance))
 }
 
 /// Server folders left open last time (Discord remembers them too).

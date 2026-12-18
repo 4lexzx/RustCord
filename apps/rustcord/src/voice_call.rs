@@ -980,6 +980,18 @@ impl RustCord {
         self.backend.send(Command::SpotifyPoll { share, user, fresh });
     }
 
+    /// Every five seconds while online: what SoundCloud plays in a browser
+    /// goes into your presence ("Listening to SoundCloud", see `soundcloud`).
+    /// Off with "Share my activity", or Activity Privacy's SoundCloud switch.
+    pub fn soundcloud_tick(&mut self) {
+        if !cfg!(windows) || self.demo || self.conn != crate::app::ConnState::Online || self.soundcloud_at.is_some_and(|at| at.elapsed() < Duration::from_secs(5)) {
+            return;
+        }
+        self.soundcloud_at = Some(Instant::now());
+        let share = self.sharing_activity() && self.prefs.soundcloud_status;
+        self.backend.send(Command::SoundCloudPoll { share });
+    }
+
     /// Discord's "Share my activity" is on, as far as is known: not until the
     /// account's settings have arrived (READY doesn't carry them), so a game
     /// already running at start-up isn't shown while the answer is on its way.

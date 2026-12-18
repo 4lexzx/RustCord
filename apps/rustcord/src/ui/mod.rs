@@ -100,6 +100,7 @@ mod registered_games;
 pub mod spam_warnings;
 pub mod leaving;
 pub mod spotify_player;
+pub mod spotify_card;
 pub mod app_directory;
 pub mod discover;
 pub mod voice_notice;
@@ -913,6 +914,13 @@ pub fn animating() -> bool {
 
 /// Settings → Accessibility → Reduced motion: nothing animates.
 pub static REDUCED_MOTION: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Settings → Process Viewer → High Performance Mode: extras that cost
+/// memory, processor or downloads are off (see `LocalPrefs::high_performance`).
+pub static HIGH_PERFORMANCE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn high_performance() -> bool {
+    HIGH_PERFORMANCE.load(std::sync::atomic::Ordering::Relaxed)
+}
 /// Settings → Chat → "Play animated emoji" (Discord's animate_emoji).
 pub static ANIMATE_EMOJI: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 /// Discord's "Play sticker animations": 0 always, 1 on hover, 2 never.

@@ -53,6 +53,8 @@ pub struct Playing {
     pub application_id: Option<String>,
     /// The program's file name, lowercase.
     pub exe: String,
+    /// Its process (Toggle Screen Share streams this process's window).
+    pub pid: u32,
     /// When RustCord first saw it running (Unix milliseconds).
     pub since_ms: u64,
 }
@@ -167,22 +169,21 @@ fn list_form(path: &str) -> String {
     path.to_lowercase().replace('\\', "/")
 }
 
-/// The program (its file name, lowercase, as [`Playing::exe`] has it) whose
-/// window a Go Live window source (`window:<handle>`) shows.
+/// The process (as [`Playing::pid`] has it) whose window a Go Live window
+/// source (`window:<handle>`) shows.
 #[cfg(windows)]
-pub fn window_exe(source_id: &str) -> Option<String> {
+pub fn window_pid(source_id: &str) -> Option<u32> {
     use windows_sys::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
     let handle = source_id.strip_prefix("window:")?.parse::<u64>().ok()?;
     let mut pid = 0u32;
     // SAFETY: only asks which process owns the window; a window that has
     // gone since gives 0.
     unsafe { GetWindowThreadProcessId(handle as usize as _, &mut pid) };
-    let path = os::path(pid).filter(|_| pid != 0)?;
-    Some(file_name(&list_form(&path)).to_string())
+    (pid != 0).then_some(pid)
 }
 
 #[cfg(not(windows))]
-pub fn window_exe(_: &str) -> Option<String> {
+pub fn window_pid(_: &str) -> Option<u32> {
     None
 }
 
@@ -374,9 +375,13 @@ fn switched_off(games: &[Registered], exe: &str, application_id: Option<&str>) -
 /// first program that is a game added by hand or one in Discord's list.
 fn scan(catalog: &Catalog, games: &[Registered], before: Option<&Playing>) -> Option<Playing> {
     let processes = os::processes();
-    let still = |b: &&Playing| processes.iter().any(|p| p.name == b.exe) && !switched_off(games, &b.exe, b.application_id.as_deref());
-    if let Some(b) = before.filter(still) {
-        return Some(b.clone());
+    // The game still running: its own process, or (when that one closed)
+    // another of the same program.
+    if let Some(b) = before.filter(|b| !switched_off(games, &b.exe, b.application_id.as_deref())) {
+        let mine = processes.iter().find(|p| p.pid == b.pid && p.name == b.exe).or_else(|| processes.iter().find(|p| p.name == b.exe));
+        if let Some(p) = mine {
+            return Some(Playing { pid: p.pid, ..b.clone() });
+        }
     }
     let since_ms = unix_now().as_millis() as u64;
     for p in &processes {
@@ -384,14 +389,14 @@ fn scan(catalog: &Catalog, games: &[Registered], before: Option<&Playing>) -> Op
             if g.off {
                 continue;
             }
-            return Some(Playing { name: g.name.clone(), application_id: None, exe: p.name.clone(), since_ms });
+            return Some(Playing { name: g.name.clone(), application_id: None, exe: p.name.clone(), pid: p.pid, since_ms });
         }
         let mut path = || p.path.as_deref().map(list_form).or_else(|| os::path(p.pid).map(|s| list_form(&s)));
         if let Some((id, name)) = catalog.find(&p.name, &mut path) {
             if switched_off(games, &p.name, Some(id)) {
                 continue;
             }
-            return Some(Playing { name: name.to_string(), application_id: Some(id.to_string()), exe: p.name.clone(), since_ms });
+            return Some(Playing { name: name.to_string(), application_id: Some(id.to_string()), exe: p.name.clone(), pid: p.pid, since_ms });
         }
     }
     None
@@ -816,7 +821,7 @@ mod tests {
     /// A detected game goes out as Discord's desktop app sends one.
     #[test]
     fn a_game_is_an_activity() {
-        let p = Playing { name: "Deep Game".into(), application_id: Some("2".into()), exe: "game.exe".into(), since_ms: 5 };
+        let p = Playing { name: "Deep Game".into(), application_id: Some("2".into()), exe: "game.exe".into(), pid: 7, since_ms: 5 };
         assert_eq!(p.activity(), serde_json::json!({ "type": 0, "name": "Deep Game", "application_id": "2", "timestamps": { "start": 5 } }));
         let own = Playing { application_id: None, ..p };
         assert!(own.activity().get("application_id").is_none());

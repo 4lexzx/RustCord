@@ -618,6 +618,21 @@ pub struct ProfileMember {
     pub avatar_decoration_data: Option<AvatarDecoration>,
 }
 
+impl ProfileMember {
+    /// This member with a member update's fields (GUILD_MEMBER_UPDATE): the
+    /// ones it carries replace these, an explicit `null` or `[]` included;
+    /// the ones it leaves out stay.
+    pub fn updated(&self, update: &Value) -> Self {
+        let Ok(Value::Object(mut fields)) = serde_json::to_value(self) else { return self.clone() };
+        for (key, value) in update.as_object().into_iter().flatten() {
+            if let Some(field) = fields.get_mut(key) {
+                *field = value.clone();
+            }
+        }
+        Self::deserialize(Value::Object(fields)).unwrap_or_else(|_| self.clone())
+    }
+}
+
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default)]
 pub struct MutualGuild {
@@ -2024,6 +2039,21 @@ pub struct CaptchaAnswer {
 
 fn is_zero(v: &u64) -> bool {
     *v == 0
+}
+
+#[cfg(test)]
+mod member_tests {
+    use super::*;
+
+    #[test]
+    fn a_member_update_keeps_what_it_leaves_out() {
+        let m = ProfileMember { nick: Some("Nick".into()), roles: vec![Id(1)], joined_at: Some("2020".into()), avatar: Some("abc".into()), ..Default::default() };
+        let u = m.updated(&serde_json::json!({ "guild_id": "9", "user": { "id": "5" }, "roles": ["2", "3"], "nick": null }));
+        assert_eq!(u.roles, vec![Id(2), Id(3)]);
+        assert_eq!(u.nick, None, "an explicit null clears");
+        assert_eq!((u.joined_at.as_deref(), u.avatar.as_deref()), (Some("2020"), Some("abc")), "left out: kept");
+        assert!(m.updated(&serde_json::json!({ "roles": [] })).roles.is_empty());
+    }
 }
 
 #[cfg(test)]

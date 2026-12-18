@@ -746,11 +746,12 @@ impl RustCord {
 
     /// Settings RustCord follows itself (animated emoji…).
     pub fn apply_discord_settings(&mut self) {
-        super::ANIMATE_EMOJI.store(self.discord_setting("animate_emoji", true), std::sync::atomic::Ordering::Relaxed);
+        let fast = self.prefs.high_performance;
+        super::ANIMATE_EMOJI.store(self.discord_setting("animate_emoji", true) && !fast, std::sync::atomic::Ordering::Relaxed);
         // Sticker animations: kept for the next launch too (see LocalPrefs).
         if let Some(n) = self.sticker_animation() {
             let n = n.min(2) as u8;
-            super::STICKER_ANIM.store(n, std::sync::atomic::Ordering::Relaxed);
+            super::STICKER_ANIM.store(crate::features::sticker_animation(n, fast), std::sync::atomic::Ordering::Relaxed);
             if self.prefs.animate_stickers != n {
                 self.prefs.animate_stickers = n;
                 self.save_prefs();
@@ -3027,6 +3028,14 @@ impl RustCord {
             note(ui, t, &crate::i18n::trf("Rich Presence now: {names}", &[("names", &names.join(", "))]));
         }
         self.sync_rpc_presence();
+        // (RustCord's own: Windows tells which song a browser plays.)
+        if cfg!(windows) {
+            if let Some(on) = toggle_row(ui, t, "Share what I play on SoundCloud", "Shows the song you play on SoundCloud in your browser as \"Listening to SoundCloud\", like Spotify's.", self.prefs.soundcloud_status) {
+                self.prefs.soundcloud_status = on;
+                self.save_prefs();
+                self.soundcloud_at = None;
+            }
+        }
         self.proto_toggle(ui, t, &[7, 25], "Share when I come online", "Allow friends to receive a push notification when you come online.", false, true, true);
         self.proto_toggle(ui, t, &[7, 26], "Share when I start streaming", "Allow members that you interact with the most to get a notification when you start streaming in small servers.", false, true, true);
 
@@ -3634,8 +3643,9 @@ impl RustCord {
             if ui.input(|i| i.key_pressed(Key::Escape)) {
                 ui.data_mut(|d| d.remove::<Toggle>(rec_id));
             } else if let Some(c) = crate::hotkey::toggle_combo_pressed().filter(|(key, _)| *key != 0x1b) {
-                // (Another toggle's shortcut can't be this one's too.)
-                if Toggle::ALL.into_iter().filter(|o| *o != which).all(|o| self.voice_ui.prefs.toggle_key(o) != Some(c)) {
+                // (Another toggle's shortcut can't be this one's too, nor one
+                // that a press of it would also set off.)
+                if Toggle::ALL.into_iter().filter(|o| *o != which).all(|o| self.voice_ui.prefs.toggle_key(o).is_none_or(|other| !crate::hotkey::combos_overlap(other, c))) {
                     set = Some(Some(c));
                     ui.data_mut(|d| d.remove::<Toggle>(rec_id));
                 }

@@ -40,13 +40,17 @@ fn media_url(m: &EmbedMedia) -> String {
 /// much again on the GPU, for a picture drawn 400 px (or 80 px) wide.
 /// GIFs keep their own file (so they play), as does anything not on the proxy.
 fn media_sized(ui: &Ui, m: &EmbedMedia, w: f32, h: f32) -> String {
+    media_sized_at(ui.ctx().pixels_per_point(), m, w, h)
+}
+
+/// [`media_sized`] at `ppp` pixels per point.
+fn media_sized_at(ppp: f32, m: &EmbedMedia, w: f32, h: f32) -> String {
     let url = media_url(m);
     let path = url.split(['?', '#']).next().unwrap_or(&url).to_ascii_lowercase();
     let proxied = url.starts_with("https://media.discordapp.net/") || (url.starts_with("https://images-ext-") && url.contains(".discordapp.net/"));
     if !proxied || path.ends_with(".gif") || url.contains("width=") {
         return url;
     }
-    let ppp = ui.ctx().pixels_per_point();
     let (pw, ph) = ((w * ppp).ceil().max(1.0) as u32, (h * ppp).ceil().max(1.0) as u32);
     // (Never bigger than the picture is.)
     if m.width.is_some_and(|nw| nw <= pw) && m.height.is_some_and(|nh| nh <= ph) {
@@ -198,6 +202,10 @@ fn play_pill(ui: &mut Ui, center: egui::Pos2, id: egui::Id, play: bool, external
 /// The pointer is on something that opens a provider's player: tell the app
 /// (with since when), so it can get the webview ready before the click.
 fn hint_player(ctx: &egui::Context) {
+    // (High Performance Mode: no webview until the click.)
+    if super::high_performance() {
+        return;
+    }
     let (id, pass, now) = (egui::Id::new("embed_view_warm"), ctx.cumulative_pass_nr(), ctx.input(|i| i.time));
     let since = ctx.data(|d| d.get_temp::<(u64, f64)>(id)).filter(|(p, _)| p + 1 >= pass).map_or(now, |(_, since)| since);
     ctx.data_mut(|d| d.insert_temp(id, (pass, since)));
@@ -215,7 +223,7 @@ fn icon_pt(c: egui::Pos2, size: f32, x: f32, y: f32) -> egui::Pos2 {
 
 /// Discord's play icon: a filled 15 × 18 triangle with soft corners, 1 px
 /// right of the middle of its 24 px box (the icon font only has an outline).
-fn play_triangle(painter: &egui::Painter, c: egui::Pos2, size: f32, color: Color32) {
+pub(super) fn play_triangle(painter: &egui::Painter, c: egui::Pos2, size: f32, color: Color32) {
     let corners = [icon_pt(c, size, 6.0, 3.0), icon_pt(c, size, 21.0, 12.0), icon_pt(c, size, 6.0, 21.0)];
     let r = 1.75 * size / 24.0;
     let mut points = Vec::with_capacity(15);
@@ -485,9 +493,9 @@ impl RustCord {
     }
 
     /// A Spotify / Apple Music link: a card the size of the service's player
-    /// (cover, title, artist) that becomes the real player when clicked. The
-    /// player is only loaded on that click, so music links cost nothing until
-    /// you play one.
+    /// that becomes the real player when clicked. Spotify's is drawn as its
+    /// player looks (`spotify_card`); otherwise it shows the cover, title and
+    /// artist. The player is only loaded on that click.
     #[allow(clippy::too_many_arguments)]
     fn music_card(&self, ui: &mut Ui, m: &Message, idx: usize, e: &Embed, parts: &Parts, src: String, size: Vec2, bg: Color32, rounding: f32, actions: &mut Vec<UiAction>) {
         let key = (m.id, idx);
@@ -500,6 +508,18 @@ impl RustCord {
         }
         if resp.hovered() {
             hint_player(ui.ctx());
+        }
+        if e.provider.as_ref().is_some_and(|p| p.name == "Spotify") {
+            let ppp = ui.ctx().pixels_per_point();
+            let cover = |w: f32| parts.thumbnail.or(parts.image).map(|c| media_sized_at(ppp, c, w, w));
+            if let Some((link, card_bg)) = self.spotify_player_card(ui, rect, key, e, &cover, &src, actions) {
+                match (link, &e.url) {
+                    (true, Some(url)) => actions.push(UiAction::OpenUrl(url.clone())),
+                    _ if resp.clicked() => actions.push(UiAction::PlayEmbed { key, channel: m.channel_id, src, bg: card_bg }),
+                    _ => {}
+                }
+                return;
+            }
         }
         let compact = size.y <= 100.0;
         let pad = if compact { 8.0 } else { 16.0 };
