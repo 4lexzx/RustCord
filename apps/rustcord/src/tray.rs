@@ -76,7 +76,7 @@ pub struct Notification {
 #[cfg(windows)]
 pub use win::{ask_other_to_show, ask_others_to_quit, clear_notifications, cloak, flash_taskbar, from_tray, has_taskbar_button, is_foreground, notify, others_running, remove, round_corners, set_badge, set_quitting, set_tray_state, taskbar_restarted, set_window_icons, start, start_minimized, system_animations, system_high_contrast, system_light_theme, take_keyboard_focus, to_tray};
 #[cfg(target_os = "linux")]
-pub use linux::{notify, remove, set_notify_runtime, start, take_notification_clicks};
+pub use linux::{clear_notifications, notify, remove, set_notify_runtime, start, take_notification_clicks};
 
 #[cfg(not(any(windows, target_os = "linux")))]
 pub fn start(_: eframe::egui::Context) -> Option<Receiver<TrayAction>> {
@@ -109,7 +109,7 @@ pub fn set_window_icons(_: isize) {}
 /// is all there is.
 #[cfg(not(any(windows, target_os = "linux")))]
 pub fn notify(_: Notification) {}
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux")))]
 pub fn clear_notifications() {}
 
 /// Clicks on notifications waiting to be opened (Linux has them; elsewhere a
@@ -446,6 +446,41 @@ mod linux {
         }
         listen();
         Ok(())
+    }
+
+    /// Take down every notification RustCord has on screen (logging out, as
+    /// the Windows tray does): the daemon is asked to close each one shown.
+    pub fn clear_notifications() {
+        let Some(runtime) = RUNTIME.get() else {
+            return;
+        };
+        let ids: Vec<u32> = shown()
+            .lock()
+            .map(|mut shown| {
+                let ids: Vec<u32> = shown.keys().copied().collect();
+                shown.clear();
+                ids
+            })
+            .unwrap_or_default();
+        if ids.is_empty() {
+            return;
+        }
+        runtime.spawn(async move {
+            let Ok(connection) = connection().await else {
+                return;
+            };
+            for id in ids {
+                let _ = connection
+                    .call_method(
+                        Some("org.freedesktop.Notifications"),
+                        "/org/freedesktop/Notifications",
+                        Some("org.freedesktop.Notifications"),
+                        "CloseNotification",
+                        &(id,),
+                    )
+                    .await;
+            }
+        });
     }
 
     /// Wait for a click on one of RustCord's notifications, in the background.
