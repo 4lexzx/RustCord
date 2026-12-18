@@ -3170,9 +3170,9 @@ impl Store {
         g.guild
             .roles
             .iter()
-            .filter(|r| r.color != 0 && roles.contains(&r.id))
+            .filter(|r| r.shown_color() != 0 && roles.contains(&r.id))
             .max_by_key(|r| r.position)
-            .map(|r| crate::ui::custom_color(r.color))
+            .map(|r| crate::ui::custom_color(r.shown_color()))
     }
 
     /// The gradient (or holographic) colours of the role that colours the
@@ -3184,7 +3184,7 @@ impl Store {
         if !g.has_feature("ENHANCED_ROLE_COLORS") {
             return None;
         }
-        g.roles.iter().filter(|r| r.color != 0 && roles.contains(&r.id)).max_by_key(|r| r.position)?.gradient()
+        g.roles.iter().filter(|r| r.shown_color() != 0 && roles.contains(&r.id)).max_by_key(|r| r.position)?.gradient()
     }
 
     /// Role icon (image or Unicode emoji) of the highest role that has one.

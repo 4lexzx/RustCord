@@ -7,7 +7,8 @@ use crate::{Cover, Notify, Player};
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
 use std::sync::Arc;
 use std::time::Duration;
-use windows::Foundation::{EventRegistrationToken, TypedEventHandler};
+use windows::core::{Interface, RuntimeType};
+use windows::Foundation::{AsyncOperationCompletedHandler, EventRegistrationToken, IAsyncOperation, TypedEventHandler};
 use windows::Media::Control::{
     GlobalSystemMediaTransportControlsSession as Session, GlobalSystemMediaTransportControlsSessionManager as Manager,
     GlobalSystemMediaTransportControlsSessionPlaybackStatus as Status,
@@ -36,16 +37,16 @@ impl Watcher {
 
     pub(crate) fn cover(&self, player: &str) -> Option<Cover> {
         use windows::Storage::Streams::DataReader;
-        let manager = Manager::RequestAsync().ok()?.get().ok()?;
+        let manager = wait(Manager::RequestAsync())?;
         let list = manager.GetSessions().ok()?;
         let session = (0..list.Size().ok()?).filter_map(|i| list.GetAt(i).ok()).find(|s| s.SourceAppUserModelId().is_ok_and(|id| id == player))?;
-        let stream = session.TryGetMediaPropertiesAsync().ok()?.get().ok()?.Thumbnail().ok()?.OpenReadAsync().ok()?.get().ok()?;
+        let stream = wait(wait(session.TryGetMediaPropertiesAsync())?.Thumbnail().ok()?.OpenReadAsync())?;
         let size = usize::try_from(stream.Size().ok()?).ok()?;
         if size == 0 || size > crate::MAX_COVER {
             return None;
         }
         let reader = DataReader::CreateDataReader(&stream.GetInputStreamAt(0).ok()?).ok()?;
-        reader.LoadAsync(size as u32).ok()?.get().ok()?;
+        wait(reader.LoadAsync(size as u32).and_then(|op| op.cast::<IAsyncOperation<u32>>()))?;
         let mut bytes = vec![0u8; size];
         reader.ReadBytes(&mut bytes).ok()?;
         Some(Cover::Bytes(bytes))
@@ -58,6 +59,24 @@ impl Drop for Watcher {
     }
 }
 
+/// What a Windows call gives, waited for at most two seconds: a player that
+/// stopped answering mustn't hold the watcher (its call is cancelled).
+fn wait<T: RuntimeType + 'static>(op: windows::core::Result<IAsyncOperation<T>>) -> Option<T> {
+    let op = op.ok()?;
+    let (done, finished) = mpsc::sync_channel(1);
+    op.SetCompleted(&AsyncOperationCompletedHandler::new(move |_, _| {
+        let _ = done.try_send(());
+        Ok(())
+    }))
+    .ok()?;
+    if finished.recv_timeout(Duration::from_secs(2)).is_err() {
+        log::debug!("now playing: a media session didn't answer");
+        let _ = op.Cancel();
+        return None;
+    }
+    op.GetResults().ok()
+}
+
 /// A session listened to, and how to stop.
 struct Listening {
     session: Session,
@@ -65,13 +84,10 @@ struct Listening {
 }
 
 fn run(rx: &Receiver<Msg>, events: &Sender<Msg>, notify: &Notify, ready: SyncSender<bool>) {
-    let manager = match Manager::RequestAsync().and_then(|op| op.get()) {
-        Ok(m) => m,
-        Err(e) => {
-            log::info!("now playing: Windows' media sessions aren't there: {e}");
-            let _ = ready.send(false);
-            return;
-        }
+    let Some(manager) = wait(Manager::RequestAsync()) else {
+        log::info!("now playing: Windows' media sessions aren't there");
+        let _ = ready.send(false);
+        return;
     };
     let tx = events.clone();
     let Ok(sessions_token) = manager.SessionsChanged(&TypedEventHandler::new(move |_, _| {
@@ -164,7 +180,7 @@ fn read(manager: &Manager) -> Vec<Player> {
     let Ok(list) = manager.GetSessions() else { return Vec::new() };
     let mut out = Vec::new();
     for session in (0..list.Size().unwrap_or(0)).filter_map(|i| list.GetAt(i).ok()) {
-        let Ok(props) = session.TryGetMediaPropertiesAsync().and_then(|op| op.get()) else { continue };
+        let Some(props) = wait(session.TryGetMediaPropertiesAsync()) else { continue };
         let id = session.SourceAppUserModelId().map(|s| s.to_string()).unwrap_or_default();
         let playing = session.GetPlaybackInfo().and_then(|p| p.PlaybackStatus()).is_ok_and(|s| s == Status::Playing);
         let (mut position_ms, mut duration_ms, mut at_ms) = (None, None, crate::now_ms());

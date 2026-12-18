@@ -53,29 +53,44 @@ pub async fn run(mut rx: UnboundedReceiver<Msg>, presence: Presence) {
     let mut http: Option<discord::Http> = None;
     let mut looker = Looker::default();
     let mut again: Option<tokio::time::Instant> = None;
+    // A message that came during a look (and cut it short).
+    let mut early: Option<Option<Msg>> = None;
     loop {
-        tokio::select! {
-            msg = rx.recv() => match msg {
-                None => break,
-                Some(Msg::Share { on, http: h }) => {
-                    http = Some(h);
-                    if on && watcher.is_none() {
-                        let c = changed.clone();
-                        watcher = tokio::task::spawn_blocking(move || Watcher::start(move || c.notify_one())).await.ok().flatten().map(Arc::new);
-                        if watcher.is_none() {
-                            log::info!("soundcloud: this system doesn't say what plays");
-                        }
-                    } else if !on {
-                        watcher = None;
-                        looker.lock = None;
+        let msg = match early.take() {
+            Some(msg) => Some(msg),
+            None => tokio::select! {
+                msg = rx.recv() => Some(msg),
+                () = changed.notified() => None,
+                () = async { tokio::time::sleep_until(again.unwrap_or_else(tokio::time::Instant::now)).await }, if again.is_some() => None,
+            },
+        };
+        match msg {
+            Some(None) => break,
+            Some(Some(Msg::Share { on, http: h })) => {
+                http = Some(h);
+                if on && watcher.is_none() {
+                    let c = changed.clone();
+                    watcher = tokio::task::spawn_blocking(move || Watcher::start(move || c.notify_one())).await.ok().flatten().map(Arc::new);
+                    if watcher.is_none() {
+                        log::info!("soundcloud: this system doesn't say what plays");
                     }
+                } else if !on {
+                    watcher = None;
+                    looker.lock = None;
+                }
+            }
+            None => {}
+        }
+        // Sharing turned off or another account mid-look: what it found is
+        // dropped, and the message handled first.
+        let (now, next) = match (&watcher, &http) {
+            (Some(w), Some(h)) => tokio::select! {
+                found = looker.look(w, h) => found,
+                msg = rx.recv() => {
+                    early = Some(msg);
+                    continue;
                 }
             },
-            () = changed.notified() => {}
-            () = async { tokio::time::sleep_until(again.unwrap_or_else(tokio::time::Instant::now)).await }, if again.is_some() => {}
-        }
-        let (now, next) = match (&watcher, &http) {
-            (Some(w), Some(h)) => looker.look(w, h).await,
             _ => (None, None),
         };
         again = next.map(|d| tokio::time::Instant::now() + d);
@@ -213,6 +228,16 @@ struct Lock {
     track: Option<Arc<Track>>,
 }
 
+/// What SoundCloud said about a song.
+#[derive(Clone)]
+struct Known {
+    /// Its track (None: SoundCloud has none by that title and uploader).
+    track: Option<Arc<Track>>,
+    /// The fingerprint of the track's cover, when the player's matched it:
+    /// a player out of sight must show it again to be taken for SoundCloud's.
+    cover: Option<u64>,
+}
+
 /// SoundCloud's web client ID (what its own pages send), and its logo.
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 struct Site {
@@ -223,8 +248,8 @@ struct Site {
 #[derive(Default)]
 struct Looker {
     lock: Option<Lock>,
-    /// What SoundCloud said about each song asked about: its track, or None.
-    known: HashMap<(String, String), Option<Arc<Track>>>,
+    /// What SoundCloud said about each song asked about.
+    known: HashMap<(String, String), Known>,
     order: VecDeque<(String, String)>,
     site: Option<Site>,
     /// When asking SoundCloud last failed (asked again a minute later).
@@ -243,9 +268,15 @@ impl Looker {
             self.lock = None;
             return (None, None);
         }
+        // A pause long enough ends it, noticed or not (a PC asleep).
+        if self.lock.as_ref().is_some_and(|l| l.paused_at.is_some_and(|at| at.elapsed() > PAUSED_FOR)) {
+            self.lock = None;
+        }
         let titles = tokio::task::spawn_blocking(nowplaying::window_titles).await.unwrap_or_default();
         let seen = |p: &Player| p.url.as_deref().is_some_and(soundcloud_url) || titles.iter().any(|t| soundcloud_title(t, p));
-        let locked = self.lock.as_ref().and_then(|l| players.iter().find(|p| p.id == l.player));
+        // Another site's page, or a window showing its title as another site's.
+        let elsewhere = |p: &Player| p.url.as_deref().is_some_and(|u| !soundcloud_url(u)) || titles.iter().any(|t| other_site(t, p));
+        let locked = self.lock.as_ref().and_then(|l| players.iter().find(|p| p.id == l.player)).filter(|p| !elsewhere(p));
         let (p, evidence) = match (players.iter().find(|p| p.playing && seen(p)).or_else(|| players.iter().find(|p| seen(p))), locked) {
             (Some(p), _) => (p.clone(), Evidence::Seen),
             (None, Some(p)) => (p.clone(), Evidence::Followed),
@@ -258,12 +289,6 @@ impl Looker {
         let now_ms = now_ms();
         let same_song = self.lock.as_ref().is_some_and(|l| l.player == p.id && l.song == song);
         if !same_song {
-            // A new track out of sight: still SoundCloud's unless a window
-            // shows it as another site's.
-            if evidence == Evidence::Followed && titles.iter().any(|t| other_site(t, &p)) {
-                self.lock = None;
-                return (None, unknown_playing(&players));
-            }
             let Some(track) = self.identify(w, &p, evidence).await else {
                 self.lock = None;
                 return (None, unknown_playing(&players));
@@ -272,11 +297,10 @@ impl Looker {
         }
         let lock = self.lock.as_mut().expect("just set");
         if !p.playing {
-            // Paused: off your status (as Spotify's is), back when it plays on.
-            if lock.paused_at.get_or_insert_with(Instant::now).elapsed() > PAUSED_FOR {
-                self.lock = None;
-            }
-            return (None, None);
+            // Paused: off your status (as Spotify's is), back when it plays
+            // on; looked at again when the pause has gone on too long.
+            let paused = lock.paused_at.get_or_insert_with(Instant::now).elapsed();
+            return (None, Some(PAUSED_FOR.saturating_sub(paused) + Duration::from_secs(1)));
         }
         lock.paused_at = None;
         let (track, since_ms) = (lock.track.clone(), lock.since_ms);
@@ -291,10 +315,15 @@ impl Looker {
     /// SoundCloud couldn't say which), None when it isn't SoundCloud's.
     async fn identify(&mut self, w: &Arc<Watcher>, p: &Player, evidence: Evidence) -> Option<Option<Arc<Track>>> {
         let song = (p.title.clone(), p.artist.clone());
-        if let Some(known) = self.known.get(&song) {
-            return match (known, evidence) {
-                (Some(t), _) => Some(Some(t.clone())),
-                (None, Evidence::Seen) => Some(None),
+        if let Some(known) = self.known.get(&song).cloned() {
+            return match (known.track, evidence) {
+                (track, Evidence::Seen) => Some(track),
+                // Out of sight: only with the cover SoundCloud's track has
+                // (the same song can play on another site next).
+                (Some(t), Evidence::Followed) => {
+                    let theirs = self.cover(w, p).await.as_deref().and_then(fingerprint);
+                    matches!((theirs, known.cover), (Some(a), Some(b)) if alike(a, b)).then_some(Some(t))
+                }
                 (None, Evidence::Followed) => None,
             };
         }
@@ -303,11 +332,8 @@ impl Looker {
             Ok(tracks) => tracks,
             Err(e) => {
                 log::info!("soundcloud: couldn't ask SoundCloud about the track: {e}");
-                // Unasked: the title says so, or the player's cover is square
-                // (SoundCloud's always are; a video's aren't).
-                let square = cover.as_deref().and_then(|b| image::ImageReader::new(std::io::Cursor::new(b)).with_guessed_format().ok()?.into_dimensions().ok());
-                let square = square.is_some_and(|(w, h)| w.abs_diff(h) <= w.max(h) / 50);
-                return (evidence == Evidence::Seen || square).then_some(None);
+                // Unasked: only a title or page that says SoundCloud's is enough.
+                return (evidence == Evidence::Seen).then_some(None);
             }
         };
         let theirs = cover.as_deref().and_then(fingerprint);
@@ -317,27 +343,26 @@ impl Looker {
             let t = Arc::new(t);
             first.get_or_insert_with(|| t.clone());
             if let (Some(theirs), Some(url)) = (theirs, t.artwork_at("large")) {
-                if self.fetch_fingerprint(&url).await.is_some_and(|ours| alike(ours, theirs)) {
-                    matched = Some(t);
+                if let Some(ours) = self.fetch_fingerprint(&url).await.filter(|ours| alike(*ours, theirs)) {
+                    matched = Some((t, ours));
                     break;
                 }
             }
         }
-        let found = match (matched, first, theirs, evidence) {
-            (Some(t), ..) => Some(t),
-            // Nothing to compare: the title and uploader are enough.
-            (None, Some(t), None, _) => Some(t),
-            // Covers that differ: the title says SoundCloud's, else another site's.
-            (None, Some(t), Some(_), Evidence::Seen) => Some(t),
-            (None, _, _, Evidence::Followed) => return None,
-            (None, None, _, Evidence::Seen) => None,
+        let known = match (matched, evidence) {
+            (Some((t, ours)), _) => Known { track: Some(t), cover: Some(ours) },
+            // Out of sight, only a cover that matches says SoundCloud's.
+            (None, Evidence::Followed) => return None,
+            // The title says SoundCloud's: the track named like it, if any.
+            (None, Evidence::Seen) => Known { track: first, cover: None },
         };
-        self.remember(song, found.clone());
+        let found = known.track.clone();
+        self.remember(song, known);
         Some(found)
     }
 
-    fn remember(&mut self, song: (String, String), track: Option<Arc<Track>>) {
-        if self.known.insert(song.clone(), track).is_none() {
+    fn remember(&mut self, song: (String, String), known: Known) {
+        if self.known.insert(song.clone(), known).is_none() {
             self.order.push_back(song);
         }
         while self.order.len() > KEPT {

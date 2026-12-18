@@ -1766,7 +1766,7 @@ impl RustCord {
                     self.toast(tr("Roles need a name."), true);
                     return;
                 }
-                let (id, body) = (e.cur.id, role_display::save_body(&e.cur));
+                let (id, body) = (e.cur.id, role_display::save_body(&e.orig, &e.cur));
                 self.ss_send(st, Pending::SaveRole, Method::PATCH, format!("/guilds/{g}/roles/{id}"), Some(body));
             }
             (Target::Channel(ch), Page::ChOverview) => {

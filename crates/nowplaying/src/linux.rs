@@ -342,7 +342,7 @@ fn data_uri(url: &str) -> Option<Vec<u8>> {
     if !kind.to_ascii_lowercase().ends_with(";base64") || data.len() / 4 * 3 > crate::MAX_COVER {
         return None;
     }
-    base64(data).filter(|bytes| !bytes.is_empty())
+    base64(data).filter(|bytes| !bytes.is_empty() && bytes.len() <= crate::MAX_COVER)
 }
 
 /// Base64 in the standard or the URL-safe alphabet; padding and line breaks

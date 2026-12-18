@@ -31,9 +31,9 @@ impl RustCord {
         let name_color = |member_roles: &[Id]| -> Color32 {
             roles
                 .iter()
-                .filter(|r| r.color != 0 && member_roles.contains(&r.id))
+                .filter(|r| r.shown_color() != 0 && member_roles.contains(&r.id))
                 .max_by_key(|r| r.position)
-                .map(|r| rgb(r.color))
+                .map(|r| rgb(r.shown_color()))
                 // (Accessibility → Role Colours: only "in names" colours the list.)
                 .filter(|_| super::ROLE_COLORS.load(std::sync::atomic::Ordering::Relaxed) == 0)
                 .unwrap_or(t.interactive_normal)

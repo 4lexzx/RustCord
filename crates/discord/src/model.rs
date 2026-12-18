@@ -977,6 +977,16 @@ impl Role {
         self.permissions.parse().unwrap_or(0)
     }
 
+    /// The colour its name shows in: `color`, else the first of `colors`
+    /// (Discord sends both, the same; a role with only `colors` still counts).
+    pub fn shown_color(&self) -> u32 {
+        if self.color != 0 {
+            self.color
+        } else {
+            self.colors.map_or(0, |c| c.primary_color)
+        }
+    }
+
     /// Its gradient or holographic colours, if it has them (whether names
     /// show them depends on the server: see Enhanced Role Styles).
     pub fn gradient(&self) -> Option<RoleColors> {

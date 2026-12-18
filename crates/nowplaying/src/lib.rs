@@ -100,7 +100,7 @@ impl Notify {
     pub(crate) fn set(&self, players: Vec<Player>) {
         let differ = {
             let mut now = self.players.lock().unwrap_or_else(|e| e.into_inner());
-            let differ = *now != players;
+            let differ = !same(&now, &players, now_ms());
             if differ {
                 *now = players;
             }
@@ -110,6 +110,21 @@ impl Notify {
             (self.changed)();
         }
     }
+}
+
+/// Whether two readings say the same at `now_ms`: a player read again with
+/// a new `at_ms` but at the same place in its track (after a volume change,
+/// say) is no change.
+fn same(a: &[Player], b: &[Player], now_ms: u64) -> bool {
+    let bare = |p: &Player| Player { position_ms: None, at_ms: 0, ..p.clone() };
+    a.len() == b.len()
+        && a.iter().zip(b).all(|(a, b)| {
+            bare(a) == bare(b)
+                && match (a.position_at(now_ms), b.position_at(now_ms)) {
+                    (Some(x), Some(y)) => x.abs_diff(y) < 1500,
+                    (x, y) => x == y,
+                }
+        })
 }
 
 /// The titles of the windows on screen, where the system shows them (a
@@ -176,5 +191,17 @@ mod tests {
         assert_eq!(p.position_at(4_000), Some(10_000));
         p.position_ms = None;
         assert_eq!(p.position_at(4_000), None);
+    }
+
+    #[test]
+    fn a_player_read_again_at_the_same_place_is_no_change() {
+        let p = Player { title: "A".into(), position_ms: Some(10_000), duration_ms: Some(60_000), at_ms: 1_000, playing: true, ..Default::default() };
+        let again = Player { position_ms: Some(13_000), at_ms: 4_000, ..p.clone() };
+        assert!(same(&[p.clone()], &[again], 5_000), "playing on");
+        let paused = Player { playing: false, ..p.clone() };
+        assert!(same(&[paused.clone()], &[Player { at_ms: 9_000, ..paused.clone() }], 9_000), "paused, read again");
+        assert!(!same(&[p.clone()], &[Player { position_ms: Some(40_000), ..p.clone() }], 5_000), "a seek");
+        assert!(!same(&[p.clone()], &[Player { title: "B".into(), ..p.clone() }], 5_000));
+        assert!(!same(&[p.clone()], &[], 5_000));
     }
 }

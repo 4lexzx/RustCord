@@ -149,10 +149,30 @@ impl Perks {
     }
 }
 
-/// What Discord's Save Changes sends for a role (its `updateRole`): every
-/// field, `colors` when the role has them, and the icon image only when it
-/// is new (a `data:` URI) or removed (null).
-pub(super) fn save_body(d: &RoleDraft) -> Value {
+/// What Save Changes sends for a role: the fields changed since the editor
+/// opened (a colour with its style colours, an icon with its emoji). A field
+/// sent back as it was then would undo what someone else changed meanwhile,
+/// such as a permission taken away.
+pub(super) fn save_body(orig: &RoleDraft, d: &RoleDraft) -> Value {
+    let (now, before) = (fields(d), fields(orig));
+    let groups: [&[&str]; 7] = [&["name"], &["description"], &["permissions"], &["color", "colors"], &["hoist"], &["mentionable"], &["icon", "unicode_emoji"]];
+    let mut b = Map::new();
+    for group in groups {
+        if group.iter().any(|k| now.get(*k) != before.get(*k)) {
+            for k in group {
+                if let Some(v) = now.get(*k) {
+                    b.insert((*k).to_string(), v.clone());
+                }
+            }
+        }
+    }
+    Value::Object(b)
+}
+
+/// A role's fields as Discord's `updateRole` sends them: `colors` when the
+/// role has them, and the icon image only when it is new (a `data:` URI) or
+/// removed (null).
+fn fields(d: &RoleDraft) -> Value {
     let mut b = Map::new();
     b.insert("name".into(), json!(d.name.trim()));
     if let Some(text) = &d.description {
@@ -407,6 +427,7 @@ pub(super) fn icon_section(ui: &mut Ui, t: &Theme, d: &mut RoleDraft, perks: Per
         if remove.show_at(ui, t, at(preview.right() + 16.0 + w + 8.0, rw), egui::Id::new("ss_role_icon_remove")).clicked() {
             d.icon = RoleIcon::None;
             d.unicode_emoji = None;
+            forget_emoji_icon(ui.ctx());
         }
     }
 }
@@ -456,11 +477,18 @@ fn emoji_fetch_id() -> egui::Id {
     egui::Id::new("ss_role_icon_emoji")
 }
 
+/// A server emoji still loading as the icon is dropped: another icon was
+/// chosen meanwhile.
+fn forget_emoji_icon(ctx: &egui::Context) {
+    ctx.data_mut(|m| m.remove::<(Id, String)>(emoji_fetch_id()));
+}
+
 /// An emoji picked on the dialog's Emoji tab.
 pub(super) fn take_icon_emoji(ctx: &egui::Context, st: &mut Ss, pick: PickedEmoji) {
     let Some(e) = st.role.as_mut() else { return };
     match pick {
         PickedEmoji::Unicode(u) => {
+            forget_emoji_icon(ctx);
             e.cur.icon = RoleIcon::None;
             e.cur.unicode_emoji = Some(crate::emoji::qualified(&u).into_owned());
         }
@@ -535,6 +563,7 @@ impl RustCord {
         };
         match read_icon(&path) {
             Ok(icon) => {
+                forget_emoji_icon(&self.ctx);
                 if let Some(e) = st.role.as_mut() {
                     e.cur.icon = icon;
                     e.cur.unicode_emoji = None;
@@ -683,6 +712,30 @@ mod tests {
     }
 
     #[test]
+    fn saving_sends_only_what_changed() {
+        let orig = draft(json!({
+            "id": "5", "name": "Mods", "color": 0xaa3b3b, "permissions": "8", "hoist": true,
+            "colors": { "primary_color": 0xaa3b3b, "secondary_color": 0xff4848, "tertiary_color": null }, "icon": "abc",
+        }));
+        let mut d = draft(json!({
+            "id": "5", "name": "Mods", "color": 0xaa3b3b, "permissions": "8", "hoist": true,
+            "colors": { "primary_color": 0xaa3b3b, "secondary_color": 0xff4848, "tertiary_color": null }, "icon": "abc",
+        }));
+        assert_eq!(save_body(&orig, &d), json!({}));
+        // A new style: the colour and the style colours, not the permissions.
+        let mut memory = StyleMemory::of(&d, true);
+        pick_style(&mut d, &memory, RoleStyle::Solid);
+        pick_solid(&mut d, &mut memory, 0x3498db);
+        assert_eq!(save_body(&orig, &d), json!({ "color": 0x3498db, "colors": { "primary_color": 0x3498db, "secondary_color": null, "tertiary_color": null } }));
+        // An emoji in place of the icon: both.
+        d = draft(json!({ "id": "5", "name": "Mods", "color": 0xaa3b3b, "permissions": "8", "hoist": true, "icon": "abc" }));
+        let orig = d.clone();
+        d.icon = RoleIcon::None;
+        d.unicode_emoji = Some("\u{1F980}".into());
+        assert_eq!(save_body(&orig, &d), json!({ "icon": null, "unicode_emoji": "\u{1F980}" }));
+    }
+
+    #[test]
     fn saving_sends_what_discord_sends() {
         let mut d = draft(json!({
             "id": "5", "name": " Mods ", "color": 0xaa3b3b, "permissions": "8", "hoist": true, "mentionable": false,
@@ -690,7 +743,7 @@ mod tests {
         }));
         // The icon it has isn't sent; no emoji is null.
         assert_eq!(
-            save_body(&d),
+            fields(&d),
             json!({
                 "name": "Mods", "permissions": "8", "color": 0xaa3b3b, "hoist": true, "mentionable": false,
                 "colors": { "primary_color": 0xaa3b3b, "secondary_color": 0xff4848, "tertiary_color": null },
@@ -701,12 +754,12 @@ mod tests {
         d.icon = RoleIcon::None;
         d.unicode_emoji = Some("\u{1F980}".into());
         d.description = Some("The mods".into());
-        let b = save_body(&d);
+        let b = fields(&d);
         assert_eq!((&b["icon"], &b["unicode_emoji"], &b["description"]), (&Value::Null, &json!("\u{1F980}"), &json!("The mods")));
         // A new image goes as its data URI; a role without `colors` sends none.
         d.icon = new_icon("image/png", Arc::from(&b"\x89PNG"[..]));
         d.colors = None;
-        let b = save_body(&d);
+        let b = fields(&d);
         assert_eq!(b["icon"], json!("data:image/png;base64,iVBORw=="));
         assert!(b.get("colors").is_none());
     }

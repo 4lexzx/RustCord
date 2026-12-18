@@ -6,15 +6,18 @@
 //! its helper library (crates/nowplaying-mac-helper, in RustCord.app's
 //! Contents/Frameworks) and reads what the helper writes: one JSON line per
 //! change, as MediaRemote reports them (nothing is polled). The helper ends
-//! when RustCord closes its stdin, or quits.
+//! when RustCord closes its stdin, or quits; one that ends by itself is
+//! started again, after 30 seconds and then less and less often.
 
 use crate::{Cover, Notify, Player};
 use std::ffi::{c_long, c_ulong, c_void};
 use std::io::{BufRead, BufReader, Read};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 const HELPER: &str = "libnowplaying_mac_helper.dylib";
 
@@ -25,9 +28,13 @@ const MAX_LINE: u64 = crate::MAX_COVER as u64 / 3 * 4 + 64 * 1024;
 const LOADER: &str = r#"use DynaLoader; my $lib = DynaLoader::dl_load_file($ARGV[0], 0) or exit 1; my $run = DynaLoader::dl_find_symbol($lib, "rustcord_nowplaying_run") or exit 1; DynaLoader::dl_install_xsub("main::run", $run); main::run();"#;
 
 pub(crate) struct Watcher {
-    child: Option<Child>,
+    /// The helper running now (None between runs).
+    child: Arc<Mutex<Option<Child>>>,
     cover: Arc<Mutex<Option<Art>>>,
     stopped: Arc<AtomicBool>,
+    /// Dropped with the watcher: wakes its thread while it waits to start
+    /// the helper again.
+    _stop: Sender<()>,
 }
 
 impl Watcher {
@@ -39,34 +46,13 @@ impl Watcher {
             }
             return None;
         };
-        // Without the variables that make perl load other code first.
-        let perl = Command::new("/usr/bin/perl")
-            .env_remove("PERL5OPT")
-            .env_remove("PERL5LIB")
-            .env_remove("PERLLIB")
-            .arg("-e")
-            .arg(LOADER)
-            .arg(&helper)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn();
-        let mut child = match perl {
-            Ok(c) => c,
-            Err(e) => {
-                log::info!("now playing: couldn't start /usr/bin/perl: {e}");
-                return None;
-            }
-        };
-        let cover = Arc::new(Mutex::new(None));
-        let stopped = Arc::new(AtomicBool::new(false));
-        let reading = child.stdout.take().and_then(|out| {
-            let (cover, stopped) = (cover.clone(), stopped.clone());
-            std::thread::Builder::new().name("now playing".into()).spawn(move || read(out, &notify, &cover, &stopped)).ok()
-        });
-        let watcher = Watcher { child: Some(child), cover, stopped };
+        let child = Arc::new(Mutex::new(Some(spawn(&helper)?)));
+        let (stop, stopping) = mpsc::channel();
+        let watcher = Watcher { child: child.clone(), cover: Arc::default(), stopped: Arc::default(), _stop: stop };
+        let (cover, stopped) = (watcher.cover.clone(), watcher.stopped.clone());
         // Dropped (and the helper stopped) when nothing reads it.
-        reading.is_some().then_some(watcher)
+        std::thread::Builder::new().name("now playing".into()).spawn(move || run(&helper, &child, &notify, &cover, &stopped, &stopping)).ok()?;
+        Some(watcher)
     }
 
     pub(crate) fn cover(&self, player: &str) -> Option<Cover> {
@@ -78,7 +64,7 @@ impl Watcher {
 impl Drop for Watcher {
     fn drop(&mut self) {
         self.stopped.store(true, Ordering::Release);
-        if let Some(mut child) = self.child.take() {
+        if let Some(mut child) = lock(&self.child).take() {
             // Its stdin closing ends the helper too.
             drop(child.stdin.take());
             let _ = child.kill();
@@ -97,6 +83,65 @@ fn helper() -> Option<PathBuf> {
     let dir = exe.parent()?;
     let found = [dir.join("../Frameworks").join(HELPER), dir.join(HELPER)].into_iter().find(|p| p.is_file())?;
     Some(found.canonicalize().unwrap_or(found))
+}
+
+/// Starts the helper: perl loading it, without the variables that make perl
+/// load other code first.
+fn spawn(helper: &Path) -> Option<Child> {
+    let perl = Command::new("/usr/bin/perl")
+        .env_remove("PERL5OPT")
+        .env_remove("PERL5LIB")
+        .env_remove("PERLLIB")
+        .arg("-e")
+        .arg(LOADER)
+        .arg(helper)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn();
+    perl.map_err(|e| log::info!("now playing: couldn't start /usr/bin/perl: {e}")).ok()
+}
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Reads the helper until the watcher is dropped: one that ends by itself
+/// is reaped, and started again after a pause (30 seconds, doubled each time
+/// up to 10 minutes, back to 30 after a run of a minute or more).
+fn run(helper: &Path, child: &Mutex<Option<Child>>, notify: &Notify, cover: &Mutex<Option<Art>>, stopped: &AtomicBool, stopping: &Receiver<()>) {
+    let mut pause = Duration::from_secs(30);
+    loop {
+        let started = Instant::now();
+        let out = lock(child).as_mut().and_then(|c| c.stdout.take());
+        if let Some(out) = out {
+            read(out, notify, cover, stopped);
+        }
+        if let Some(mut ended) = lock(child).take() {
+            let _ = ended.kill();
+            let _ = ended.wait();
+        }
+        if stopped.load(Ordering::Acquire) {
+            return;
+        }
+        if started.elapsed() >= Duration::from_secs(60) {
+            pause = Duration::from_secs(30);
+        }
+        log::info!("now playing: the helper stopped; started again in {} s", pause.as_secs());
+        if !matches!(stopping.recv_timeout(pause), Err(RecvTimeoutError::Timeout)) {
+            return;
+        }
+        pause = (pause * 2).min(Duration::from_secs(600));
+        let Some(mut next) = spawn(helper) else { continue };
+        let mut slot = lock(child);
+        // Dropped meanwhile: the watcher found no helper to stop.
+        if stopped.load(Ordering::Acquire) {
+            let _ = next.kill();
+            let _ = next.wait();
+            return;
+        }
+        *slot = Some(next);
+    }
 }
 
 /// Reads the helper's lines until it ends.
@@ -129,7 +174,6 @@ fn read(out: ChildStdout, notify: &Notify, cover: &Mutex<Option<Art>>, stopped: 
         }
     }
     if !stopped.load(Ordering::Acquire) {
-        log::info!("now playing: the helper stopped");
         *cover.lock().unwrap_or_else(|e| e.into_inner()) = None;
         notify.set(Vec::new());
     }
