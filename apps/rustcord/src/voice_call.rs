@@ -105,6 +105,8 @@ fn own_voice_state(guild: Option<Id>, channel: Id, answered: bool, my_session: O
 pub struct DmCall {
     /// Who is still being rung.
     pub ringing: Vec<Id>,
+    /// The voice region the call runs in (streams in it ask for the same one).
+    pub region: Option<String>,
 }
 
 pub struct VoiceSession {
@@ -766,7 +768,8 @@ impl RustCord {
         let ringing: Vec<Id> = d["ringing"].as_array().into_iter().flatten().filter_map(Id::from_value).collect();
         let me = self.store.me_id();
         log::info!("call: {name} in {channel}, ringing {} ({})", ringing.len(), if me.is_some_and(|m| ringing.contains(&m)) { "including you" } else { "not you" });
-        self.calls.insert(channel, DmCall { ringing });
+        let region = d["region"].as_str().map(str::to_string);
+        self.calls.insert(channel, DmCall { ringing, region });
     }
 
     /// The DM header's video call button: the call, with the camera on once
@@ -880,7 +883,7 @@ impl RustCord {
             if kind != "connected" && !self.calls.contains_key(&channel) && !self.dismissed_calls.contains(&channel) {
                 let other = self.store.channels.get(&channel).and_then(|c| c.recipients.first().map(|u| u.id));
                 let ringing = if kind == "incoming" { vec![me] } else { other.into_iter().collect() };
-                self.calls.insert(channel, DmCall { ringing });
+                self.calls.insert(channel, DmCall { ringing, region: None });
             }
         }
         if let Some(channel) = self.ring_when_connected {

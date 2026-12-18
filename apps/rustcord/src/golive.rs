@@ -556,7 +556,13 @@ impl RustCord {
         };
         let key = stream_key(guild, channel, me);
         log::info!("go live: requesting {key}");
-        self.backend.send(Command::StreamCreate { guild, channel });
+        // As web: the stream asks for the call's own region (a server channel's Region
+        // Override, a DM call's region); the backend falls back to the closest measured.
+        let region = match guild {
+            Some(_) => self.store.channels.get(&channel).and_then(|c| c.rtc_region.clone()),
+            None => self.calls.get(&channel).and_then(|c| c.region.clone()),
+        };
+        self.backend.send(Command::StreamCreate { guild, channel, region });
         self.golive_ui.own_stage = false;
         self.go_live = Some(GoLive {
             key,

@@ -10,6 +10,7 @@ mod quest_video;
 mod registry;
 mod rgb;
 mod rpc;
+mod rtc_regions;
 mod saved;
 mod sensitive;
 mod tray;
