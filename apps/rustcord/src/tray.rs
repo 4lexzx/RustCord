@@ -347,6 +347,11 @@ mod linux {
     /// click opens the conversation it was about (none: just the app).
     static SHOWN: OnceLock<Mutex<HashMap<u32, Option<NotificationTarget>>>> = OnceLock::new();
 
+    /// The notification each conversation still has on screen, by the account,
+    /// server and channel it is about: a newer message in it replaces that one.
+    type Conversation = (Option<discord::model::Id>, Option<discord::model::Id>, discord::model::Id);
+    static REPLACES: OnceLock<Mutex<HashMap<Conversation, u32>>> = OnceLock::new();
+
     /// Clicks waiting for the app to open them.
     static CLICKS: OnceLock<Mutex<VecDeque<TrayAction>>> = OnceLock::new();
 
@@ -355,6 +360,10 @@ mod linux {
 
     fn shown() -> &'static Mutex<HashMap<u32, Option<NotificationTarget>>> {
         SHOWN.get_or_init(Default::default)
+    }
+
+    fn replacements() -> &'static Mutex<HashMap<Conversation, u32>> {
+        REPLACES.get_or_init(Default::default)
     }
 
     fn clicks() -> &'static Mutex<VecDeque<TrayAction>> {
@@ -428,9 +437,13 @@ mod linux {
         // A click runs the default action, which opens the conversation.
         let open = crate::i18n::tr("Open");
         let actions: &[&str] = &["default", open];
+        // A newer message in the same conversation replaces its notification
+        // while that one is still on screen, as Discord's do.
+        let key = target.map(|t| (t.account, t.guild, t.channel));
+        let replaces = key.and_then(|key| replacements().lock().ok().and_then(|map| map.get(&key).copied())).unwrap_or(0);
         // Notify(app_name, replaces_id, app_icon, summary, body, actions,
         // hints, expire_timeout), the daemon's default timeout.
-        let args = ("RustCord", 0u32, "", title, text, actions, hints, -1i32);
+        let args = ("RustCord", replaces, "", title, text, actions, hints, -1i32);
         let reply = connection
             .call_method(
                 Some("org.freedesktop.Notifications"),
@@ -442,7 +455,18 @@ mod linux {
             .await?;
         let id: u32 = reply.body().deserialize()?;
         if let Ok(mut shown) = shown().lock() {
+            if replaces != 0 && replaces != id {
+                shown.remove(&replaces);
+            }
             shown.insert(id, target);
+        }
+        if let Some(key) = key {
+            if let Ok(mut map) = replacements().lock() {
+                if replaces != 0 && replaces != id {
+                    map.retain(|_, value| *value != replaces);
+                }
+                map.insert(key, id);
+            }
         }
         listen();
         Ok(())
@@ -462,6 +486,9 @@ mod linux {
                 ids
             })
             .unwrap_or_default();
+        if let Ok(mut map) = replacements().lock() {
+            map.clear();
+        }
         if ids.is_empty() {
             return;
         }
@@ -529,6 +556,9 @@ mod linux {
                     let Some(target) = shown().lock().ok().and_then(|mut shown| shown.remove(&id)) else {
                         continue;
                     };
+                    if let Ok(mut map) = replacements().lock() {
+                        map.retain(|_, value| *value != id);
+                    }
                     if let Ok(mut clicks) = clicks().lock() {
                         clicks.push_back(TrayAction::Notification(target));
                     }
@@ -538,6 +568,9 @@ mod linux {
                     if let Ok((id, _reason)) = message.body().deserialize::<(u32, u32)>() {
                         if let Ok(mut shown) = shown().lock() {
                             shown.remove(&id);
+                        }
+                        if let Ok(mut map) = replacements().lock() {
+                            map.retain(|_, value| *value != id);
                         }
                     }
                 }
