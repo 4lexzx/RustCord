@@ -4430,12 +4430,25 @@ dependencies = [
 name = "nowplaying"
 version = "0.4.50"
 dependencies = [
+ "base64 0.22.1",
  "log",
+ "serde_json",
  "tokio",
  "windows 0.58.0",
  "windows-sys 0.59.0",
  "x11rb",
  "zbus 5.19.0",
+]
+
+[[package]]
+name = "nowplaying-mac-helper"
+version = "0.4.50"
+dependencies = [
+ "base64 0.22.1",
+ "block2 0.6.2",
+ "libc",
+ "objc2 0.6.5",
+ "objc2-foundation 0.3.2",
 ]
 
 [[package]]
