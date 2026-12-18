@@ -125,6 +125,8 @@ impl RustCord {
                 let inner = rect.shrink2(vec2(8.0, 1.0));
                 if resp.hovered() {
                     ui.painter().rect_filled(inner, 8.0, t.bg_hover);
+                }
+                if super::pressed_with_mouse(&resp) {
                     self.profiles_wanted.borrow_mut().push((user.id, None));
                 }
                 let dim = status == "offline" && !resp.hovered();

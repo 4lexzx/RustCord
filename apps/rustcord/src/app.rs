@@ -5951,9 +5951,10 @@ impl eframe::App for RustCord {
         if !wanted.is_empty() {
             self.backend.send(Command::FetchApps(wanted));
         }
-        // Profiles hovered this frame: fetch ahead of the click.
-        let hovered: Vec<(Id, Option<Id>)> = self.profiles_wanted.borrow_mut().drain(..).collect();
-        for (user, guild) in hovered {
+        // Profiles pressed on this frame (fetched ahead of the click, as
+        // Discord does) or that a view shows (a DM's header, a small call).
+        let wanted: Vec<(Id, Option<Id>)> = self.profiles_wanted.borrow_mut().drain(..).collect();
+        for (user, guild) in wanted {
             self.want_profile(user, guild);
         }
         self.listen_along_tick();

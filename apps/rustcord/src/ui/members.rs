@@ -113,6 +113,8 @@ impl RustCord {
                         let plate_slot = ui.painter().add(egui::Shape::Noop);
                         if resp.hovered() {
                             ui.painter().rect_filled(inner, 6.0, t.bg_hover);
+                        }
+                        if super::pressed_with_mouse(&resp) {
                             self.profiles_wanted.borrow_mut().push((user.id, Some(gid)));
                         }
                         // Discord: an offline member's whole row (avatar, name, tags)

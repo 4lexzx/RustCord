@@ -921,6 +921,14 @@ pub static HIGH_PERFORMANCE: std::sync::atomic::AtomicBool = std::sync::atomic::
 pub fn high_performance() -> bool {
     HIGH_PERFORMANCE.load(std::sync::atomic::Ordering::Relaxed)
 }
+
+/// Whether a mouse button went down on `resp` this frame: the moment
+/// Discord starts loading what the click will open (its popouts' "preload").
+/// Never on hover, and never for a touch, which may be a swipe to scroll:
+/// passing the pointer over rows asks Discord for nothing.
+pub fn pressed_with_mouse(resp: &egui::Response) -> bool {
+    resp.is_pointer_button_down_on() && resp.ctx.input(|i| i.pointer.any_pressed() && !i.any_touches())
+}
 /// Settings → Chat → "Play animated emoji" (Discord's animate_emoji).
 pub static ANIMATE_EMOJI: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 /// Discord's "Play sticker animations": 0 always, 1 on hover, 2 never.

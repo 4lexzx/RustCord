@@ -4444,7 +4444,7 @@ impl RustCord {
                 if m.kind == 24 {
                     return;
                 }
-                if resp.hovered() {
+                if super::pressed_with_mouse(resp) {
                     self.profiles_wanted.borrow_mut().push((m.author.id, self.guild_of(m)));
                 }
                 if resp.clicked() {
@@ -4673,8 +4673,8 @@ impl RustCord {
                 if m.kind == 24 {
                     return;
                 }
-                // Hovering a name / avatar fetches the profile ahead of the click.
-                if resp.hovered() {
+                // Pressing a name / avatar fetches the profile ahead of the click.
+                if super::pressed_with_mouse(resp) {
                     self.profiles_wanted.borrow_mut().push((m.author.id, self.guild_of(m)));
                 }
                 if resp.clicked() {
@@ -7395,9 +7395,9 @@ impl RustCord {
                         .on_hover_cursor(CursorIcon::PointingHand);
                     if r.hovered() {
                         ui.painter().hline(r.rect.x_range(), r.rect.bottom() - 2.0, Stroke::new(1.0_f32, t.header_primary));
-                        if let Some(u) = &other {
-                            self.profiles_wanted.borrow_mut().push((u.id, None));
-                        }
+                    }
+                    if let (true, Some(u)) = (super::pressed_with_mouse(&r), &other) {
+                        self.profiles_wanted.borrow_mut().push((u.id, None));
                     }
                     if r.clicked() {
                         if let Some(u) = &other {
