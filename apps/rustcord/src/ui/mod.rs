@@ -1,5 +1,6 @@
 //! egui rendering. Each submodule adds `impl RustCord` blocks.
 
+mod badge_notice;
 mod call;
 mod chat;
 mod chat_placeholder;
@@ -437,6 +438,13 @@ impl RustCord {
         self.voice_notice_ui(ctx);
         let notice = self.preview_bar(ctx) || notice;
         self.view_as_notice_ui(ctx);
+        // One notice at a time: the badge's waits for the others.
+        let notice = if !notice && self.store.view_as.is_none() && self.badge_notice_shown() {
+            self.badge_notice_ui(ctx);
+            true
+        } else {
+            notice
+        };
         let start = std::time::Instant::now();
         // Like Discord's, the channel list's right edge drags (the whole
         // sidebar 264–432 wide); the width is remembered. (Under the
