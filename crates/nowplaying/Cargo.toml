@@ -16,3 +16,9 @@ log = "0.4"
 windows = { version = "0.58", features = ["Foundation", "Foundation_Collections", "Media_Control", "Storage_Streams"] }
 # The windows' titles (EnumWindows).
 windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# The helper's lines (JSON) and the covers in them (base64), at the versions
+# RustCord uses. The window names come from CoreGraphics, declared by hand.
+base64 = "0.22"
+serde_json = "1"
