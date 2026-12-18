@@ -21,12 +21,12 @@ pub enum TrayAction {
     About,
     /// "Check For Updates...": Settings → About, checking right away.
     CheckForUpdates,
-    /// The call's items (Windows, while in a call).
-    #[cfg(windows)]
+    /// The call's items (Windows and Linux, while in a call).
+    #[cfg(any(windows, target_os = "linux"))]
     ToggleMute,
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     ToggleDeafen,
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     VoiceSettings,
     /// Confirmed: log out, clear RustCord's settings and cache, restart.
     Reset,
@@ -233,21 +233,57 @@ mod linux {
             self.send(TrayAction::Open);
         }
         fn menu(&self) -> Vec<ksni::MenuItem<Self>> {
-            use ksni::menu::{MenuItem, StandardItem};
-            // Laid out like Discord's, the name on top and greyed. (Windows
-            // also offers Reset; its native message box asks first. There's
-            // no confirmation dialog here yet, so it's left out.)
-            vec![
+            use ksni::menu::{CheckmarkItem, MenuItem, StandardItem};
+            // Laid out like Discord's (and like the Windows tray's): the name
+            // on top and greyed, then the call's Mute / Deafen / voice
+            // settings while you're in one, ticked or greyed as on Windows.
+            // (Windows also offers Reset; its native message box asks first.
+            // There's no confirmation dialog here yet, so it's left out.)
+            let mut items: Vec<ksni::MenuItem<Self>> = vec![
                 StandardItem { label: "RustCord".into(), enabled: false, ..Default::default() }.into(),
                 MenuItem::Separator,
                 StandardItem { label: crate::i18n::tr("Open RustCord").into(), activate: Box::new(|t: &mut Tray| t.send(TrayAction::Open)), ..Default::default() }.into(),
+            ];
+            if let Some(call) = self.state.call {
+                items.push(MenuItem::Separator);
+                items.push(
+                    CheckmarkItem {
+                        label: crate::i18n::tr(if call.server_muted { "Server Muted" } else { "Mute" }).into(),
+                        enabled: !call.server_muted,
+                        checked: call.server_muted || call.muted,
+                        activate: Box::new(|t: &mut Tray| t.send(TrayAction::ToggleMute)),
+                        ..Default::default()
+                    }
+                    .into(),
+                );
+                items.push(
+                    CheckmarkItem {
+                        label: crate::i18n::tr(if call.server_deafened { "Server Deafened" } else { "Deafen" }).into(),
+                        enabled: !call.server_deafened,
+                        checked: call.server_deafened || call.deafened,
+                        activate: Box::new(|t: &mut Tray| t.send(TrayAction::ToggleDeafen)),
+                        ..Default::default()
+                    }
+                    .into(),
+                );
+                items.push(
+                    StandardItem {
+                        label: crate::i18n::tr("Open Voice & Video Settings").into(),
+                        activate: Box::new(|t: &mut Tray| t.send(TrayAction::VoiceSettings)),
+                        ..Default::default()
+                    }
+                    .into(),
+                );
+            }
+            items.extend([
                 MenuItem::Separator,
                 StandardItem { label: crate::i18n::tr("Check For Updates...").into(), activate: Box::new(|t: &mut Tray| t.send(TrayAction::CheckForUpdates)), ..Default::default() }.into(),
                 StandardItem { label: crate::i18n::tr("About").into(), activate: Box::new(|t: &mut Tray| t.send(TrayAction::About)), ..Default::default() }.into(),
                 StandardItem { label: crate::i18n::tr("Restart").into(), activate: Box::new(|t: &mut Tray| t.send(TrayAction::Restart)), ..Default::default() }.into(),
                 MenuItem::Separator,
                 StandardItem { label: crate::i18n::tr("Quit RustCord").into(), activate: Box::new(|t: &mut Tray| t.send(TrayAction::Quit)), ..Default::default() }.into(),
-            ]
+            ]);
+            items
         }
         /// A panel restart takes the watcher away for a moment: keep the
         /// service waiting, and tell the app so a hidden window comes back.
