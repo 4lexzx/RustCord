@@ -371,21 +371,48 @@ mod linux {
     /// (RustCord plays its own sound). A click on it runs its default action:
     /// the app opens where the notification was about (its target).
     pub fn notify(n: Notification) {
-        send(n.title, n.text, n.target);
+        send(n.title, n.text, n.target, n.avatar);
     }
 
-    fn send(title: String, text: String, target: Option<NotificationTarget>) {
+    fn send(title: String, text: String, target: Option<NotificationTarget>, avatar: Option<String>) {
         let Some(runtime) = RUNTIME.get() else {
             return;
         };
         runtime.spawn(async move {
-            if let Err(e) = post(&title, &text, target).await {
+            // The sender's picture, when the daemon can read it as a local file.
+            let avatar = match avatar {
+                Some(url) => tokio::task::spawn_blocking(move || avatar_file(&url)).await.ok().flatten(),
+                None => None,
+            };
+            if let Err(e) = post(&title, &text, target, avatar.as_deref()).await {
                 log::warn!("notification: {e}");
             }
         });
     }
 
-    async fn post(title: &str, text: &str, target: Option<NotificationTarget>) -> zbus::Result<()> {
+    /// The sender's avatar as a local picture (`image-path` hint): the bytes
+    /// RustCord's image cache already holds, or a short download, written once
+    /// per address under the cache folder. The daemon reads the file itself.
+    fn avatar_file(url: &str) -> Option<String> {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(1200);
+        let bytes = crate::net_images::fetch_uncached(url, deadline, &|| false)?;
+        let dir = crate::paths::cache_dir()?.join("notify-avatars");
+        std::fs::create_dir_all(&dir).ok()?;
+        // FNV-1a, as the image cache names its files.
+        let mut h: u64 = 0xcbf29ce484222325;
+        for b in url.bytes() {
+            h ^= b as u64;
+            h = h.wrapping_mul(0x100000001b3);
+        }
+        let path = dir.join(format!("{h:016x}.png"));
+        if std::fs::read(&path).is_ok_and(|old| old == bytes.as_ref()) {
+            return Some(format!("file://{}", path.display()));
+        }
+        std::fs::write(&path, bytes.as_ref()).ok()?;
+        Some(format!("file://{}", path.display()))
+    }
+
+    async fn post(title: &str, text: &str, target: Option<NotificationTarget>, avatar: Option<&str>) -> zbus::Result<()> {
         let connection = connection().await?;
         let mut hints = std::collections::HashMap::new();
         // No sound of its own: RustCord plays its. (No "desktop-entry" either:
@@ -393,6 +420,11 @@ mod linux {
         // KWin then shows its launch feedback cursor for an app that is already
         // running. KDE bug 509169, fixed upstream after 6.8.4.)
         hints.insert("suppress-sound", zbus::zvariant::Value::from(true));
+        // The sender's avatar as the notification's picture (what Discord's
+        // own Linux notifications show): a file the daemon reads.
+        if let Some(path) = avatar {
+            hints.insert("image-path", zbus::zvariant::Value::from(path));
+        }
         // A click runs the default action, which opens the conversation.
         let open = crate::i18n::tr("Open");
         let actions: &[&str] = &["default", open];
