@@ -527,7 +527,8 @@ impl RustCord {
         let mut tiles = self.call_tile_data(channel, gid);
         let ctx = ui.ctx().clone();
         let own_stream = self.own_stream_texture(&ctx);
-        // The streams you watch play in their tiles, but for the one on the stage.
+        // The streams you watch play in their tiles, the one on the stage too (a tile
+        // without its picture looked like the streamer's own a second time).
         let on_stage = (!self.golive_ui.stream_grid).then(|| self.focused_watch().map(|w| w.streamer)).flatten();
         let watched: Vec<(Id, Option<egui::TextureHandle>)> =
             self.watching.iter().filter(|w| w.channel == channel).map(|w| (w.streamer, w.frame.clone())).collect();
@@ -540,8 +541,13 @@ impl RustCord {
             } else if tile.me {
                 tile.preview = own_stream.clone();
             } else if let Some((_, frame)) = watched.iter().find(|(s, _)| *s == tile.id) {
+                tile.preview = frame.clone();
+                // Until its first picture: Discord's preview of it, as the tile had before.
+                if frame.is_none() {
+                    tile.stream_preview = self.stream_preview(&crate::golive::stream_key(gid, channel, tile.id));
+                }
+                // The stage's stream has its sound and options in the bar.
                 if Some(tile.id) != on_stage {
-                    tile.preview = frame.clone();
                     tile.stream_muted = frame.is_some().then(|| self.watch_muted(tile.id));
                 }
             } else {
