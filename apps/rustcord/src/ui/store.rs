@@ -915,7 +915,7 @@ fn product_card(ui: &mut Ui, t: &Theme, p: &ShopProduct, w: f32, me: &discord::m
             egui::Image::new(url).rounding(6.0).paint_at(ui, row);
             let av = Rect::from_center_size(pos2(row.left() + 24.0, row.center().y), vec2(28.0, 28.0));
             paint_avatar(ui, av, Some(me.avatar_or_default(64)), me.display_name());
-            ui.painter().text(pos2(av.right() + 8.0, row.center().y), Align2::LEFT_CENTER, me.display_name(), bold_font(14.0), Color32::WHITE);
+            ui.painter().text(pos2(av.right() + 8.0, row.center().y), Align2::LEFT_CENTER, crate::streamer::name(me), bold_font(14.0), Color32::WHITE);
         }
         Some((_, url)) => {
             egui::Image::new(url).rounding(8.0).maintain_aspect_ratio(true).fit_to_exact_size(art.size()).paint_at(ui, art);

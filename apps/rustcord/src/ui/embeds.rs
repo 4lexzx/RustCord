@@ -1557,14 +1557,15 @@ impl RustCord {
                         let username = user.map_or("", |x| x.username.as_str());
                         let shown = member.nick.as_deref().or(user.map(|x| x.display_name())).unwrap_or_default();
                         if let Some(r) = rank(&[shown, username]).filter(|_| !shown.is_empty()) {
-                            found.push((r, shown.to_string(), *u));
+                            let label = member.nick.as_deref().map(String::from).or_else(|| user.map(|x| crate::streamer::name(x).into_owned())).unwrap_or_default();
+                            found.push((r, label, *u));
                         }
                     }
                 }
                 None => {
                     for u in &ch.recipients {
                         if let Some(r) = rank(&[u.display_name(), &u.username]) {
-                            found.push((r, u.display_name().to_string(), u.id));
+                            found.push((r, crate::streamer::name(u).into_owned(), u.id));
                         }
                     }
                 }

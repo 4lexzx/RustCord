@@ -1194,7 +1194,7 @@ impl RustCord {
         if several {
             // Whose stream it is, bottom-left.
             let gid = self.store.channels.get(&channel).and_then(|c| c.guild_id);
-            let name = self.store.nick_in(gid, Some(channel), streamer).or_else(|| self.store.users.get(&streamer).map(|u| u.display_name().to_string())).unwrap_or_default();
+            let name = self.store.nick_in(gid, Some(channel), streamer).or_else(|| self.store.users.get(&streamer).map(|u| crate::streamer::name(u).into_owned())).unwrap_or_default();
             let g = p.layout_no_wrap(name, bold_font(12.5), Color32::WHITE);
             let label = Rect::from_min_size(pos2(rect.left() + 8.0, rect.bottom() - 8.0 - 22.0), vec2(g.size().x + 16.0, 22.0));
             p.rect_filled(label, 6.0, Color32::from_black_alpha(170));
@@ -1291,7 +1291,7 @@ impl RustCord {
             .iter()
             .map(|w| {
                 let gid = self.store.channels.get(&w.channel).and_then(|c| c.guild_id);
-                let name = self.store.nick_in(gid, Some(w.channel), w.streamer).or_else(|| self.store.users.get(&w.streamer).map(|u| u.display_name().to_string())).unwrap_or_default();
+                let name = self.store.nick_in(gid, Some(w.channel), w.streamer).or_else(|| self.store.users.get(&w.streamer).map(|u| crate::streamer::name(u).into_owned())).unwrap_or_default();
                 (w.streamer, name)
             })
             .collect()

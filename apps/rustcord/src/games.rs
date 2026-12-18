@@ -10,8 +10,10 @@
 //! asks the API for `/applications/detectable`, and neither does RustCord.
 //! RustCord keeps only this system's executables from the list, in a small
 //! file in the cache folder, and looks at the running programs every
-//! [`SCAN_EVERY`] on a thread of its own. While the experiment is off there
-//! is no thread, no download and no file written.
+//! [`SCAN_EVERY`] on a thread of its own. The same look tells Streamer Mode
+//! when OBS or another streaming program runs (Discord's "Automatically
+//! enable Streamer Mode"). While the experiment is off there is no thread,
+//! no download and no file written.
 
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -373,8 +375,7 @@ fn switched_off(games: &[Registered], exe: &str, application_id: Option<&str>) -
 
 /// The game running now: the one already playing while it runs, else the
 /// first program that is a game added by hand or one in Discord's list.
-fn scan(catalog: &Catalog, games: &[Registered], before: Option<&Playing>) -> Option<Playing> {
-    let processes = os::processes();
+fn scan(processes: &[Process], catalog: &Catalog, games: &[Registered], before: Option<&Playing>) -> Option<Playing> {
     // The game still running: its own process, or (when that one closed)
     // another of the same program.
     if let Some(b) = before.filter(|b| !switched_off(games, &b.exe, b.application_id.as_deref())) {
@@ -384,7 +385,7 @@ fn scan(catalog: &Catalog, games: &[Registered], before: Option<&Playing>) -> Op
         }
     }
     let since_ms = unix_now().as_millis() as u64;
-    for p in &processes {
+    for p in processes {
         if let Some(g) = games.iter().find(|g| g.application_id.is_none() && g.exe == p.name) {
             if g.off {
                 continue;
@@ -400,6 +401,23 @@ fn scan(catalog: &Catalog, games: &[Registered], before: Option<&Playing>) -> Op
         }
     }
     None
+}
+
+/// Whether a process is one of `tools` (`crate::streamer::STREAMER_TOOLS`):
+/// by its file name, and the folder before it where a tool names one; a
+/// macOS app by its bundle among the path's folders.
+fn is_streamer_tool(tools: &[&str], p: &Process) -> bool {
+    tools.iter().any(|tool| {
+        if tool.ends_with(".app") {
+            p.path.as_deref().is_some_and(|path| path.split('/').any(|part| part.eq_ignore_ascii_case(tool)))
+        } else if file_name(tool) != p.name {
+            false
+        } else if tool.contains('/') {
+            p.path.clone().or_else(|| os::path(p.pid)).is_some_and(|path| path_is(&list_form(&path), tool))
+        } else {
+            true
+        }
+    })
 }
 
 /// Folders whose programs are the system's own, never games (in the list's form).
@@ -585,6 +603,9 @@ enum Report {
     ListDue(Option<String>),
     /// The running programs.
     Programs(Vec<Program>),
+    /// A streaming program (OBS, XSplit…) started running, or the last one
+    /// quit.
+    StreamerTools(bool),
 }
 
 /// The detection thread, while the experiment is on. Dropping it ends the thread.
@@ -615,6 +636,7 @@ fn run(asked: &mpsc::Receiver<Ask>, tell: impl Fn(Report), mut games: Vec<Regist
     let can_save = list_path().is_some();
     let mut asked_for_list: Option<Instant> = None;
     let mut playing: Option<Playing> = None;
+    let mut streaming = false;
     loop {
         // Discord's list, once a day (a download that didn't come is asked
         // for again an hour later).
@@ -626,10 +648,17 @@ fn run(asked: &mpsc::Receiver<Ask>, tell: impl Fn(Report), mut games: Vec<Regist
             let saved = list_path().is_some_and(|p| p.is_file());
             tell(Report::ListDue(etag.clone().filter(|_| saved)));
         }
-        let now = scan(&catalog, &games, playing.as_ref());
+        let processes = os::processes();
+        let now = scan(&processes, &catalog, &games, playing.as_ref());
         if now != playing {
             playing = now;
             tell(Report::Playing(playing.clone()));
+        }
+        // The same look serves Streamer Mode's automatic switch.
+        let tools = processes.iter().any(|p| is_streamer_tool(crate::streamer::STREAMER_TOOLS, p));
+        if tools != streaming {
+            streaming = tools;
+            tell(Report::StreamerTools(tools));
         }
         match asked.recv_timeout(SCAN_EVERY) {
             Ok(Ask::Games(g)) => games = g,
@@ -671,6 +700,8 @@ pub struct Polled {
     pub playing: bool,
     /// Discord's list is due: download it, sending this ETag.
     pub list_due: Option<Option<String>>,
+    /// A streaming program started running (true) or the last one quit.
+    pub streamer_tools: Option<bool>,
 }
 
 impl Games {
@@ -698,6 +729,7 @@ impl Games {
                 }
                 Report::ListDue(etag) => out.list_due = Some(etag),
                 Report::Programs(p) => self.programs = Some(p),
+                Report::StreamerTools(on) => out.streamer_tools = Some(on),
             }
         }
         // A game of Discord's list played here for the first time joins
@@ -803,6 +835,20 @@ mod tests {
         assert_eq!((&back.text, &back.exes, back.games, etag.as_deref(), fetched), (&catalog.text, &catalog.exes, 2, Some("\"abc\""), 1_700_000_000));
         assert!(Catalog::from_tsv("something else\t1\t2\n".into()).is_none());
         assert!(Catalog::from_discord(b"{\"not\": \"a list\"}").is_err());
+    }
+
+    /// Streaming programs are known by their file name, the folder before
+    /// it where one is named, or (macOS) their app bundle.
+    #[test]
+    fn streaming_programs_are_found() {
+        let tools = ["obs/obs.exe", "obs64.exe", "obs.app"];
+        let process = |name: &str, path: Option<&str>| Process { name: name.into(), path: path.map(String::from), pid: 0 };
+        assert!(is_streamer_tool(&tools, &process("obs64.exe", None)));
+        assert!(is_streamer_tool(&tools, &process("obs.exe", Some("C:\\Program Files\\OBS\\obs.exe"))));
+        assert!(!is_streamer_tool(&tools, &process("obs.exe", Some("C:\\Games\\Other\\obs.exe"))), "another program with that name");
+        assert!(is_streamer_tool(&tools, &process("obs", Some("/Applications/OBS.app/Contents/MacOS/obs"))));
+        assert!(!is_streamer_tool(&tools, &process("obs", Some("/usr/local/bin/obs"))));
+        assert!(!is_streamer_tool(&tools, &process("game.exe", None)));
     }
 
     /// A game switched off stays undetected: one added by hand by its

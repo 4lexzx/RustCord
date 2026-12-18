@@ -138,6 +138,32 @@ pub(crate) fn user_tag(u: &User) -> String {
     }
 }
 
+/// The most people a session's Streamer Mode mentions remember.
+const CONCEALED_KEPT: usize = 50;
+
+/// What a user picked from the list goes in the box as. Streamer Mode
+/// hiding personal information puts Discord's non-identifiable tag there
+/// ("@a…"), remembered in `kept` with whose it is so it becomes their
+/// mention when sent; another person already "@a…" this session goes in as
+/// their raw mention instead, so neither can be mistaken for the other.
+fn user_insert(user: &User, kept: &mut Vec<(String, Id)>) -> String {
+    if !crate::streamer::hides_personal() {
+        return format!("@{} ", user_tag(user));
+    }
+    let tag = crate::streamer::tag(user, crate::streamer::Identifiable::Never);
+    match kept.iter().find(|(t, _)| *t == tag) {
+        Some((_, id)) if *id != user.id => format!("<@{}> ", user.id),
+        Some(_) => format!("@{tag} "),
+        None => {
+            if kept.len() >= CONCEALED_KEPT {
+                kept.remove(0);
+            }
+            kept.push((tag.clone(), user.id));
+            format!("@{tag} ")
+        }
+    }
+}
+
 enum Entry {
     User { user: User, nick: Option<String> },
     /// `gradient`: its gradient colours, in servers that show them.
@@ -531,6 +557,8 @@ impl RustCord {
         // Games picked from "@game": Discord's `<@$id>`. (Last: a game
         // picked wins over a name as long.)
         names.extend(self.compose.games.picked.iter().map(|(name, id)| (name.clone(), format!("<@${id}>"))));
+        // People picked while Streamer Mode cut their names ("@a…").
+        names.extend(self.compose.concealed_mentions.iter().map(|(tag, id)| (tag.clone(), format!("<@{id}>"))));
         names
     }
 
@@ -806,9 +834,10 @@ impl RustCord {
                     let (name_x, name, name_color, detail) = match e {
                         Entry::User { user, nick } => {
                             let av = Rect::from_min_size(pos2(row.left() + 8.0, mid - 12.0), vec2(24.0, 24.0));
-                            let shown = nick.as_deref().filter(|n| !n.is_empty()).unwrap_or_else(|| user.display_name());
-                            paint_avatar(ui, av, user.avatar_url(64), shown);
-                            (av.right() + 8.0, shown.to_string(), t.header_primary, user_tag(user))
+                            // (Streamer Mode: Discord's getName, and the tag cut short.)
+                            let shown = nick.as_deref().filter(|n| !n.is_empty()).map_or_else(|| crate::streamer::name(user), std::borrow::Cow::Borrowed);
+                            paint_avatar(ui, av, user.avatar_url(64), &shown);
+                            (av.right() + 8.0, shown.into_owned(), t.header_primary, crate::streamer::tag(user, crate::streamer::Identifiable::Auto))
                         }
                         Entry::Role { name, color, .. } => {
                             let c = if *color == 0 { t.header_primary } else { Color32::from_rgb((*color >> 16) as u8, (*color >> 8) as u8, *color as u8) };
@@ -884,7 +913,10 @@ impl RustCord {
             return;
         }
         let mut text: String = chars[..m.start].iter().collect();
-        text.push_str(&entry.insert());
+        match entry {
+            Entry::User { user, .. } => text.push_str(&user_insert(user, &mut self.compose.concealed_mentions)),
+            _ => text.push_str(&entry.insert()),
+        }
         let caret = text.chars().count();
         // (No second space when one already follows the word.)
         let tail = &chars[m.end..];

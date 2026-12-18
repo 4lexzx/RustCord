@@ -135,7 +135,7 @@ impl RustCord {
                     ui.multiply_opacity(0.3);
                 }
                 let av = Rect::from_center_size(pos2(inner.left() + 24.0, inner.center().y), vec2(32.0, 32.0));
-                let name = self.store.nick_in(None, Some(ch), user.id).unwrap_or_else(|| user.display_name().to_string());
+                let name = self.store.nick_in(None, Some(ch), user.id).unwrap_or_else(|| crate::streamer::name(user).into_owned());
                 paint_avatar(ui, av, Some(super::avatar_uri(user, 64, resp.hovered())), &name);
                 if let Some(deco) = super::decoration_uri(user, resp.hovered()) {
                     egui::Image::new(deco).paint_at(ui, av.expand(av.width() * 0.1));
@@ -434,7 +434,7 @@ impl RustCord {
                 .iter()
                 .filter_map(|id| {
                     let user = self.store.users.get(id).cloned().or_else(|| self.store.relationships.get(id).and_then(|r| r.user.clone()))?;
-                    let name = self.store.friend_nickname(*id).map(String::from).unwrap_or_else(|| user.display_name().to_string());
+                    let name = self.store.friend_nickname(*id).map(String::from).unwrap_or_else(|| crate::streamer::name(&user).into_owned());
                     Some((*id, name, Some(super::avatar_uri(&user, 32, false))))
                 })
                 .collect()
@@ -570,12 +570,12 @@ impl RustCord {
                         ui.painter().rect_filled(r, 8.0, highlight);
                     }
                     let av = Rect::from_min_size(pos2(r.left() + 8.0, r.center().y - 16.0), vec2(32.0, 32.0));
-                    let name = self.store.friend_nickname(user.id).map(String::from).unwrap_or_else(|| user.display_name().to_string());
+                    let name = self.store.friend_nickname(user.id).map(String::from).unwrap_or_else(|| crate::streamer::name(user).into_owned());
                     paint_avatar(ui, av, Some(super::avatar_uri(user, 64, false)), &name);
                     paint_status_dot(ui, av.right_bottom() - vec2(3.0, 3.0), 5.0, self.store.dot_status(user.id), if resp.hovered() && can { super::over(t.surface_high, highlight) } else { t.surface_high });
                     let painter = ui.painter_at(r.with_max_x(r.right() - 40.0));
                     painter.text(pos2(av.right() + 8.0, r.top() + 16.0), Align2::LEFT_CENTER, &name, medium(16.0), t.header_primary);
-                    painter.text(pos2(av.right() + 8.0, r.top() + 34.0), Align2::LEFT_CENTER, &user.username, FontId::proportional(12.0), rgba(129, 130, 138, 255));
+                    painter.text(pos2(av.right() + 8.0, r.top() + 34.0), Align2::LEFT_CENTER, crate::streamer::username(user), FontId::proportional(12.0), rgba(129, 130, 138, 255));
                     let b = Rect::from_center_size(pos2(r.right() - 18.0, r.center().y), vec2(20.0, 20.0));
                     if on {
                         ui.painter().rect_filled(b, 6.0, t.accent);

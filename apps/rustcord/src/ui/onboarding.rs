@@ -383,7 +383,7 @@ impl RustCord {
                 let guide = result.and_then(|v| serde_json::from_value::<Guide>(v).map_err(|e| e.to_string())).map(|mut g| {
                     if let Some(welcome) = &mut g.welcome_message {
                         if let Some(me) = &self.store.me {
-                            welcome.message = welcome.message.replace("[@username]", &format!("@{}", me.display_name()));
+                            welcome.message = welcome.message.replace("[@username]", &format!("@{}", crate::streamer::name(me)));
                         }
                         if let Some(&id) = welcome.author_ids.first() {
                             if !self.store.users.contains_key(&id) && self.store.members_requested.insert((gid, id)) {

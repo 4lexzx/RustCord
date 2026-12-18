@@ -87,7 +87,7 @@ fn voice_tip_rows(store: &Store, guild: Id) -> Vec<TipRow> {
     let people = |ids: Vec<Id>| -> Vec<(Option<String>, String)> {
         ids.into_iter()
             .map(|u| match store.users.get(&u) {
-                Some(user) => (Some(user.avatar_or_default(48)), user.display_name().to_string()),
+                Some(user) => (Some(user.avatar_or_default(48)), crate::streamer::name(user).into_owned()),
                 None => (None, String::new()),
             })
             .collect()
@@ -1926,7 +1926,7 @@ impl RustCord {
             layer.rect(r.shrink2(vec2(8.0, 1.0)), 4.0, brand.gamma_multiply(0.2), Stroke::new(2.0_f32, brand));
         }
         let nick = self.store.members.get(&(gid, user)).and_then(|m| m.nick.clone());
-        if let Some(name) = nick.or_else(|| self.store.users.get(&user).map(|u| u.display_name().to_string())) {
+        if let Some(name) = nick.or_else(|| self.store.users.get(&user).map(|u| crate::streamer::name(u).into_owned())) {
             drag_label(&layer, t, pos, name);
         }
         ui.ctx().request_repaint();
@@ -2340,7 +2340,7 @@ impl RustCord {
                                 if av.right() > r.right() - 8.0 {
                                     break;
                                 }
-                                let name = user.map(|u| u.display_name().to_string()).unwrap_or_default();
+                                let name = user.map(|u| crate::streamer::name(u).into_owned()).unwrap_or_default();
                                 let resp = ui.interact(av, egui::Id::new(("voice_avatar", id.0, uid.0)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
                                 paint_avatar(ui, av, user.map(|u| u.avatar_or_default(48)), &name);
                                 if self.is_speaking(uid) {
@@ -2367,7 +2367,7 @@ impl RustCord {
                             let user = self.store.users.get(&uid).cloned();
                             let nick = self.store.members.get(&(gid, uid)).and_then(|m| m.nick.clone());
                             // (Empty until their name arrives: a stand-in bar meanwhile.)
-                            let uname = nick.or_else(|| user.as_ref().map(|u| u.display_name().to_string())).unwrap_or_default();
+                            let uname = nick.or_else(|| user.as_ref().map(|u| crate::streamer::name(u).into_owned())).unwrap_or_default();
                             let (r, vresp) = ui.allocate_exact_size(vec2(ui.available_width(), super::dense(32.0)), Sense::click());
                             let vresp = vresp.on_hover_cursor(egui::CursorIcon::PointingHand);
                             let vresp = if movable { vresp.interact(Sense::drag()) } else { vresp };
@@ -3031,7 +3031,7 @@ impl RustCord {
     pub(crate) fn user_panel(&mut self, ui: &mut Ui, row: Rect, t: &Theme) {
         let me = self.store.me.clone();
         let (name, avatar) = match &me {
-            Some(me) => (me.display_name().to_string(), Some(me.avatar_or_default(64))),
+            Some(me) => (crate::streamer::name(me).into_owned(), Some(me.avatar_or_default(64))),
             None => (crate::i18n::tr("Connecting…").to_string(), None),
         };
         let status = if self.store.my_status.is_empty() { "online".to_string() } else { self.store.my_status.clone() };
@@ -3099,7 +3099,7 @@ impl RustCord {
         let small = crate::style::medium(12.0);
         match (&me, resp.hovered()) {
             (Some(me), true) => {
-                painter.text(pos2(av.right() + 8.0, sub_y), Align2::LEFT_CENTER, &me.username, small, t.interactive_normal);
+                painter.text(pos2(av.right() + 8.0, sub_y), Align2::LEFT_CENTER, crate::streamer::username(me), small, t.interactive_normal);
             }
             _ => {
                 let mut x = av.right() + 8.0;

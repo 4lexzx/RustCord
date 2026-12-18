@@ -106,6 +106,7 @@ pub mod spotify_card;
 pub mod app_directory;
 pub mod discover;
 pub mod voice_notice;
+pub mod streamer_notice;
 pub mod updates;
 pub mod typed_shortcuts;
 pub mod toast;
@@ -440,6 +441,8 @@ impl RustCord {
         self.voice_notice_ui(ctx);
         let notice = self.preview_bar(ctx) || notice;
         self.view_as_notice_ui(ctx);
+        let viewing_as = self.store.view_as.is_some_and(|(g, _)| self.current_guild == Some(g));
+        let notice = self.streamer_notice_ui(ctx, notice || viewing_as) || notice;
         // One notice at a time: the badge's waits for the others.
         let notice = if !notice && self.store.view_as.is_none() && self.badge_notice_shown() {
             self.badge_notice_ui(ctx);

@@ -969,7 +969,7 @@ fn interested_rows(v: &Value) -> Vec<(User, String)> {
         .flatten()
         .filter_map(|row| {
             let user = User::deserialize(&row["user"]).ok().filter(|u| u.id.0 != 0)?;
-            let name = row["member"]["nick"].as_str().filter(|n| !n.is_empty()).map_or_else(|| user.display_name().to_string(), String::from);
+            let name = row["member"]["nick"].as_str().filter(|n| !n.is_empty()).map_or_else(|| crate::streamer::name(&user).into_owned(), String::from);
             Some((user, name))
         })
         .collect()
@@ -1903,14 +1903,14 @@ impl RustCord {
                         ui.painter().hline(rr.x_range(), rr.bottom() - 0.5, Stroke::new(1.0_f32, t.border_subtle));
                         let cy = r.center().y;
                         // Name: avatar, display name in the role colour, username.
-                        let display = row.nick.clone().unwrap_or_else(|| row.user.display_name().to_string());
+                        let display = row.nick.clone().unwrap_or_else(|| crate::streamer::name(&row.user).into_owned());
                         let av = Rect::from_center_size(pos2(col(0) + 24.0, cy), vec2(32.0, 32.0));
                         paint_avatar(ui, av, Some(row.user.avatar_or_default(64)), &display);
                         let color = roles.iter().filter(|r| r.color != 0 && row.roles.contains(&r.id)).max_by_key(|r| r.position).map(|r| rgb(r.color)).unwrap_or(t.header_primary);
                         let np = ui.painter_at(Rect::from_x_y_ranges((av.right() + 8.0)..=(col(1) - 10.0), r.y_range()));
                         let nr = np.text(pos2(av.right() + 10.0, cy - 8.0), Align2::LEFT_CENTER, &display, bold_font(14.0), color);
                         super::paint_bot_badge(&np, nr.right() + 4.0, cy - 8.0, &row.user, &t);
-                        np.text(pos2(av.right() + 10.0, cy + 10.0), Align2::LEFT_CENTER, &row.user.username, FontId::proportional(12.0), t.text_muted);
+                        np.text(pos2(av.right() + 10.0, cy + 10.0), Align2::LEFT_CENTER, crate::streamer::username(&row.user), FontId::proportional(12.0), t.text_muted);
                         // Member since / joined Discord (full date on hover).
                         let created = DateTime::from_timestamp_millis(row.user.id.timestamp_ms() as i64);
                         for (i, when) in [(1usize, row.joined), (2, created)] {
@@ -2538,7 +2538,7 @@ impl RustCord {
                                             let (r, _) = ui.allocate_exact_size(vec2(iw, 48.0), Sense::hover());
                                             paint_avatar(ui, Rect::from_center_size(pos2(r.left() + 16.0, r.center().y), vec2(32.0, 32.0)), Some(u.avatar_or_default(64)), name);
                                             let g = ui.painter().text(pos2(r.left() + 44.0, r.center().y), Align2::LEFT_CENTER, name, bold_font(15.0), t.header_primary);
-                                            ui.painter().text(pos2(g.right() + 6.0, r.center().y), Align2::LEFT_CENTER, &u.username, FontId::proportional(13.0), t.text_muted);
+                                            ui.painter().text(pos2(g.right() + 6.0, r.center().y), Align2::LEFT_CENTER, crate::streamer::username(u), FontId::proportional(13.0), t.text_muted);
                                         }
                                     });
                                 }

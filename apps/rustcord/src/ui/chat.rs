@@ -1423,7 +1423,7 @@ impl RustCord {
         // Discord: "Search <server>", and in a DM the other person's username.
         let place = match channel.guild_id.and_then(|g| self.store.guilds.get(&g)) {
             Some(g) => g.guild.name.clone(),
-            None => channel.recipients.first().filter(|_| is_dm).map_or_else(|| name.clone(), |u| u.username.clone()),
+            None => channel.recipients.first().filter(|_| is_dm).map_or_else(|| name.clone(), |u| crate::streamer::username(u).into_owned()),
         };
         let header = TopBottomPanel::top("chat_header")
             .exact_height(super::HEADER)
@@ -2322,7 +2322,7 @@ impl RustCord {
                 ui.label(bold(name).size(32.0).color(t.header_primary));
                 if let Some(u) = user {
                     ui.add_space(4.0);
-                    ui.label(RichText::new(&u.username).font(crate::style::medium(24.0)).color(t.header_primary));
+                    ui.label(RichText::new(crate::streamer::username(u)).font(crate::style::medium(24.0)).color(t.header_primary));
                 }
                 ui.add_space(14.0);
                 ui.horizontal_wrapped(|ui| {
@@ -2669,7 +2669,7 @@ impl RustCord {
                         let user = channel.recipients.first();
                         let (rect, _) = ui.allocate_exact_size(vec2(80.0, 80.0), Sense::hover());
                         paint_avatar(ui, rect, user.map(|u| u.avatar_or_default(160)), name);
-                        let username = user.map(|u| u.username.clone()).unwrap_or_default();
+                        let username = user.map(|u| crate::streamer::username(u).into_owned()).unwrap_or_default();
                         (
                             name.to_string(),
                             format!("{username}\n{}", crate::i18n::trf("This is the beginning of your direct message history with {name}.", &[("name", &name)])),
@@ -4359,18 +4359,19 @@ impl RustCord {
     fn header_names(&self, m: &Message) -> (String, Option<String>) {
         let name = self.author_name(m);
         match self.rencord.enabled(rencord::plugins::ui_plugins::SHOW_ME_YOUR_NAME_ID) {
-            Some(p) => rencord::plugins::ui_plugins::shown_names(&p.settings.text("mode"), &name, &m.author.username),
+            Some(p) => rencord::plugins::ui_plugins::shown_names(&p.settings.text("mode"), &name, &crate::streamer::username(&m.author)),
             None => (name, None),
         }
     }
 
-    /// Server nickname in a server, friend nickname in a DM, else display name.
+    /// Server nickname in a server, friend nickname in a DM, else display
+    /// name (cut short by Streamer Mode when it's only the username).
     pub(super) fn author_name(&self, m: &Message) -> String {
         let nick = match self.live_member(m) {
             Some(info) => info.nick.clone(),
             None => m.member.as_ref().and_then(|mem| mem.nick.clone()).or_else(|| self.store.nick_in(self.guild_of(m), Some(m.channel_id), m.author.id)),
         };
-        nick.filter(|n| !n.is_empty()).unwrap_or_else(|| m.author.display_name().to_string())
+        nick.filter(|n| !n.is_empty()).unwrap_or_else(|| crate::streamer::name(&m.author).into_owned())
     }
 
     /// `<@id>`, `<#id>`, `<@&id>` and `<:emoji:id>` as Discord shows them in
@@ -7434,7 +7435,7 @@ impl RustCord {
                 let other = dm.and_then(|c| c.recipients.first()).cloned().or_else(|| (!mine).then(|| m.author.clone()));
                 let name = match (dm, &other) {
                     (Some(c), _) => self.store.label(c),
-                    (None, Some(u)) => u.display_name().to_string(),
+                    (None, Some(u)) => crate::streamer::name(u).into_owned(),
                     (None, None) => crate::i18n::tr("Someone").to_string(),
                 };
                 let note = m.content.trim();

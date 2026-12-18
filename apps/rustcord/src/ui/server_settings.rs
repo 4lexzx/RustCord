@@ -2858,8 +2858,8 @@ impl RustCord {
             let av = Rect::from_center_size(pos2(row.left() + 26.0, row.center().y), vec2(32.0, 32.0));
             super::paint_avatar(ui, av, Some(user.avatar_or_default(64)), user.display_name());
             let p = ui.painter_at(row.shrink(4.0));
-            p.text(pos2(av.right() + 12.0, row.center().y - 9.0), Align2::LEFT_CENTER, user.display_name(), bold_font(15.0), t.header_primary);
-            p.text(pos2(av.right() + 12.0, row.center().y + 10.0), Align2::LEFT_CENTER, &user.username, FontId::proportional(13.0), t.text_muted);
+            p.text(pos2(av.right() + 12.0, row.center().y - 9.0), Align2::LEFT_CENTER, crate::streamer::name(&user), bold_font(15.0), t.header_primary);
+            p.text(pos2(av.right() + 12.0, row.center().y + 10.0), Align2::LEFT_CENTER, crate::streamer::username(&user), FontId::proportional(13.0), t.text_muted);
             if st.busy(|p| matches!(p, Pending::Unban(u) if *u == user.id)) {
                 ui.put(Rect::from_center_size(pos2(row.right() - 20.0, row.center().y), vec2(16.0, 16.0)), egui::Spinner::new().size(14.0));
             }

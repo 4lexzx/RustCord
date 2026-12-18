@@ -1011,7 +1011,7 @@ impl RustCord {
             }
             for r in self.store.relationships.values().filter(|r| r.kind == 1 && !with_dm.contains(&r.id)) {
                 if let Some(u) = self.store.users.get(&r.id).filter(|u| matches(u.display_name()) || matches(&u.username)) {
-                    out.push((Pick::User(u.id), u.display_name().to_string(), u.username.clone(), Some(u.avatar_or_default(64))));
+                    out.push((Pick::User(u.id), crate::streamer::name(u).into_owned(), crate::streamer::username(u).into_owned(), Some(u.avatar_or_default(64))));
                 }
             }
         }

@@ -193,7 +193,7 @@ impl RustCord {
                     ui.add_space(8.0);
                     Frame::none().fill(t.bg_secondary).rounding(6.0).inner_margin(10.0).show(ui, |ui| {
                         ui.set_width(ui.available_width());
-                        ui.label(bold(m.display_name()).size(13.0).color(t.header_secondary));
+                        ui.label(bold(crate::streamer::author(m)).size(13.0).color(t.header_secondary));
                         let snippet: String = m.content.chars().take(200).collect();
                         let snippet = if snippet.is_empty() { crate::i18n::trf("{n} attachment(s)", &[("n", &m.attachments.len())]) } else { snippet };
                         ui.add(Label::new(RichText::new(snippet).color(t.text_normal)).wrap());

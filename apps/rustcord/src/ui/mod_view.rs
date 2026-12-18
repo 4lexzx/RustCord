@@ -422,7 +422,7 @@ impl RustCord {
         let text_clip = Rect::from_min_max(pos2(av.right() + 8.0, top.top()), pos2(top.right() - 44.0, top.bottom()));
         let pc = ui.painter_at(text_clip);
         pc.text(pos2(av.right() + 8.0, av.top() + 12.0), Align2::LEFT_CENTER, &name, medium(20.0), t.header_primary);
-        pc.text(pos2(av.right() + 8.0, av.top() + 36.0), Align2::LEFT_CENTER, &user.username, medium(16.0), t.text_normal);
+        pc.text(pos2(av.right() + 8.0, av.top() + 36.0), Align2::LEFT_CENTER, crate::streamer::username(user), medium(16.0), t.text_normal);
         let x = Rect::from_center_size(pos2(top.right() - 24.0, top.center().y), vec2(32.0, 32.0));
         let xr = ui.interact(x, egui::Id::new(("mod_view_close", user.id.0)), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
         svg(ui, "close", 24, CLOSE, Rect::from_center_size(x.center(), vec2(24.0, 24.0)), if xr.hovered() { t.interactive_hover } else { t.interactive_normal });
