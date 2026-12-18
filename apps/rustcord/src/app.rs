@@ -4938,7 +4938,7 @@ impl RustCord {
     /// the call you're in, else whether anything is unread. Handed to the
     /// tray only when that changes; its few icons are made once.
     fn update_tray(&mut self) {
-        if !cfg!(windows) {
+        if !cfg!(any(windows, target_os = "linux")) {
             return;
         }
         let call = self.voice.as_ref().filter(|v| v.connected).map(|_| {
