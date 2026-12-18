@@ -793,7 +793,7 @@ fn greeting(ui: &Ui, t: &Theme, me: &discord::model::User, left: f32, top: f32, 
     if let Some(deco) = super::decoration_uri(me, false) {
         picture(ui, &deco, Rect::from_center_size(avatar.center(), vec2(67.2, 67.2)));
     }
-    super::paint_styled_name(ui.painter(), pos2(avatar.right() + 18.0, row + NAME_ROW / 2.0), Align2::LEFT_CENTER, me.display_name(), FontId::proportional(44.0), me, t.header_primary);
+    super::paint_styled_name(ui.painter(), pos2(avatar.right() + 18.0, row + NAME_ROW / 2.0), Align2::LEFT_CENTER, &crate::streamer::name(me), FontId::proportional(44.0), me, t.header_primary);
 }
 
 /// A section's heading: Ginto, uppercase, from `left`.

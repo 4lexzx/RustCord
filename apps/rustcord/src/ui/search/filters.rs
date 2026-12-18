@@ -338,7 +338,10 @@ impl RustCord {
         let t = self.theme.clone();
         let ch = f.ch;
         let in_guild = self.store.channels.get(&ch).is_some_and(|c| c.guild_id.is_some());
-        let show_in = in_guild || self.cross_dm_search(ch);
+        // Streamer Mode hiding personal information: no fields that name
+        // people or DMs (Discord's eligible filters leave them out).
+        let people = !crate::streamer::hides_personal();
+        let show_in = in_guild || (self.cross_dm_search(ch) && people);
         // Members not met yet: ask Discord for those matching what's typed.
         if matches!(f.open, Some(Field::From | Field::Mentions)) && !f.typed.trim().is_empty() {
             let q = f.typed.trim().trim_start_matches('@').to_string();
@@ -424,8 +427,10 @@ impl RustCord {
                             *opts_rect = Some(r);
                         }
                     };
-                    section(ui, "From", "Sent by any of the selected users");
-                    field(ui, f, Field::From, &crate::i18n::trf("ex. {username}", &[("username", &me)]), &mut list_at);
+                    if people {
+                        section(ui, "From", "Sent by any of the selected users");
+                        field(ui, f, Field::From, &crate::i18n::trf("ex. {username}", &[("username", &me)]), &mut list_at);
+                    }
                     if show_in {
                         let sub = if in_guild { "Sent in any of the selected channels" } else { "Sent in any of the selected DMs" };
                         section(ui, "In", sub);
@@ -433,8 +438,10 @@ impl RustCord {
                     }
                     section(ui, "Has", "Includes any of the selected types of data");
                     field(ui, f, Field::Has, crate::i18n::tr("Any content"), &mut list_at);
-                    section(ui, "Mentions", "Mentions any of the selected users");
-                    field(ui, f, Field::Mentions, &crate::i18n::trf("ex. {username}", &[("username", &me)]), &mut list_at);
+                    if people {
+                        section(ui, "Mentions", "Mentions any of the selected users");
+                        field(ui, f, Field::Mentions, &crate::i18n::trf("ex. {username}", &[("username", &me)]), &mut list_at);
+                    }
                     section(ui, "Date", "When the message was sent");
                     if let Some(r) = date_rows(ui, &t, f) {
                         list_at = Some(r);

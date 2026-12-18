@@ -9,7 +9,7 @@
 use crate::app::{RustCord, Screen};
 use crate::style::icon;
 use discord::model::Id;
-use eframe::egui::{self, pos2, vec2, CursorIcon, Frame, Rect, Sense, Stroke, TopBottomPanel};
+use eframe::egui::{self, pos2, vec2, Color32, CursorIcon, Frame, Rect, Sense, Stroke, TopBottomPanel};
 use std::path::{Path, PathBuf};
 
 /// Discord's notice: 36 px tall under a 1 px border.
@@ -51,6 +51,49 @@ fn save(config: Option<&Path>, call: Option<LastCall>) {
     }
 }
 
+/// A notice bar across the top (Discord's legacy nagbar): the message and an
+/// outlined button centred together, a close cross at the right end.
+/// Returns (button clicked, dismissed).
+pub fn bar(ctx: &egui::Context, t: &crate::style::Theme, id: &str, (bg, fg): (Color32, Color32), message: &str, button_label: &str) -> (bool, bool) {
+    let mut clicked = false;
+    let mut dismiss = false;
+    TopBottomPanel::top(id.to_owned()).exact_height(HEIGHT).show_separator_line(false).frame(Frame::none().fill(bg)).show(ctx, |ui| {
+        let bar = ui.max_rect();
+        let p = ui.painter();
+        // Discord's app-frame border along its top and left edges.
+        let border = Stroke::new(1.0_f32, t.border_subtle);
+        p.line_segment([pos2(bar.left(), bar.top() + 0.5), pos2(bar.right(), bar.top() + 0.5)], border);
+        p.line_segment([pos2(bar.left() + 0.5, bar.top()), pos2(bar.left() + 0.5, bar.bottom())], border);
+        let row = Rect::from_min_max(pos2(bar.left() + 1.0, bar.top() + 1.0), bar.max);
+        let cy = row.center().y;
+        // Text and button centred together between 4 px of padding on the
+        // left and 28 on the right (room for the close button).
+        let font = crate::style::medium(14.0);
+        let text = p.layout_no_wrap(message.to_owned(), font.clone(), fg);
+        let label = p.layout_no_wrap(button_label.to_owned(), font, fg);
+        let button_w = (label.size().x + 22.0).round();
+        let total = text.size().x + 10.0 + button_w;
+        let middle = (row.left() + 4.0 + row.right() - 28.0) / 2.0;
+        let x = (middle - total / 2.0).max(row.left() + 4.0);
+        p.galley(pos2(x, cy - text.size().y / 2.0), text, fg);
+        let button = Rect::from_min_size(pos2((x + total - button_w).round(), cy - 12.0), vec2(button_w, 24.0));
+        let b = ui.interact(button, egui::Id::new(id).with("button"), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
+        if b.hovered() {
+            p.rect_filled(button, 3.0, t.bg_hover);
+        }
+        p.rect_stroke(button.shrink(0.5), 3.0, Stroke::new(1.0_f32, fg));
+        p.galley(pos2(button.center().x - label.size().x / 2.0, cy - label.size().y / 2.0), label, fg);
+        clicked = b.clicked();
+        // Dismiss: a 36 px square at the right end, an 18 px cross in it.
+        let close = Rect::from_min_size(pos2(row.right() - 36.0, row.top()), vec2(36.0, 36.0));
+        let c = ui.interact(close, egui::Id::new(id).with("dismiss"), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
+        let cross = Rect::from_min_size(pos2(close.left(), close.center().y - 9.0), vec2(18.0, 18.0));
+        super::paint_icon(p, cross, icon::CLOSE, fg);
+        dismiss = c.on_hover_text(crate::i18n::tr("Dismiss")).clicked();
+    });
+    (clicked, dismiss)
+}
+
 impl RustCord {
     /// Keep `last-call.json` in step with the call you're in. Once a call
     /// starts, the last session's notice has done its job.
@@ -87,44 +130,7 @@ impl RustCord {
     /// The bar across the top of the channel list and chat, right of the server list.
     pub fn voice_notice_ui(&mut self, ctx: &egui::Context) {
         let Some(channel) = self.last_call_channel() else { return };
-        let t = self.theme.clone();
-        let (bg, fg) = t.notice_positive;
-        let mut reconnect = false;
-        let mut dismiss = false;
-        TopBottomPanel::top("voice_notice").exact_height(HEIGHT).show_separator_line(false).frame(Frame::none().fill(bg)).show(ctx, |ui| {
-            let bar = ui.max_rect();
-            let p = ui.painter();
-            // Discord's app-frame border along its top and left edges.
-            let border = Stroke::new(1.0_f32, t.border_subtle);
-            p.line_segment([pos2(bar.left(), bar.top() + 0.5), pos2(bar.right(), bar.top() + 0.5)], border);
-            p.line_segment([pos2(bar.left() + 0.5, bar.top()), pos2(bar.left() + 0.5, bar.bottom())], border);
-            let row = Rect::from_min_max(pos2(bar.left() + 1.0, bar.top() + 1.0), bar.max);
-            let cy = row.center().y;
-            // Text and button centred together between 4 px of padding on the
-            // left and 28 on the right (room for the close button).
-            let font = crate::style::medium(14.0);
-            let text = p.layout_no_wrap(crate::i18n::tr(MESSAGE).into(), font.clone(), fg);
-            let label = p.layout_no_wrap(crate::i18n::tr("Reconnect").into(), font, fg);
-            let button_w = (label.size().x + 22.0).round();
-            let total = text.size().x + 10.0 + button_w;
-            let middle = (row.left() + 4.0 + row.right() - 28.0) / 2.0;
-            let x = (middle - total / 2.0).max(row.left() + 4.0);
-            p.galley(pos2(x, cy - text.size().y / 2.0), text, fg);
-            let button = Rect::from_min_size(pos2((x + total - button_w).round(), cy - 12.0), vec2(button_w, 24.0));
-            let b = ui.interact(button, egui::Id::new("voice_notice_reconnect"), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
-            if b.hovered() {
-                p.rect_filled(button, 3.0, t.bg_hover);
-            }
-            p.rect_stroke(button.shrink(0.5), 3.0, Stroke::new(1.0_f32, fg));
-            p.galley(pos2(button.center().x - label.size().x / 2.0, cy - label.size().y / 2.0), label, fg);
-            reconnect = b.clicked();
-            // Dismiss: a 36 px square at the right end, an 18 px cross in it.
-            let close = Rect::from_min_size(pos2(row.right() - 36.0, row.top()), vec2(36.0, 36.0));
-            let c = ui.interact(close, egui::Id::new("voice_notice_dismiss"), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
-            let cross = Rect::from_min_size(pos2(close.left(), close.center().y - 9.0), vec2(18.0, 18.0));
-            super::paint_icon(p, cross, icon::CLOSE, fg);
-            dismiss = c.on_hover_text(crate::i18n::tr("Dismiss")).clicked();
-        });
+        let (reconnect, dismiss) = bar(ctx, &self.theme, "voice_notice", self.theme.notice_positive, crate::i18n::tr(MESSAGE), crate::i18n::tr("Reconnect"));
         if reconnect {
             log::info!("voice: reconnecting to last session's channel {channel}");
             self.last_call = None;

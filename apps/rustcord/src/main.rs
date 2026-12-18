@@ -54,6 +54,7 @@ mod linux;
 mod markdown;
 mod media_copy;
 mod store;
+mod streamer;
 mod style;
 mod svg;
 mod system_fonts;

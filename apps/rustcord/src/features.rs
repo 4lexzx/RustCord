@@ -159,6 +159,9 @@ pub struct ComposeTools {
     pub mention_searched: Option<(Id, String)>,
     /// "@game": Discord's game search, and the games picked.
     pub games: crate::ui::game_mentions::GameSearch,
+    /// People picked from the "@" list while Streamer Mode cut their names:
+    /// the "a…" put in the box, and whose it is.
+    pub concealed_mentions: Vec<(String, Id)>,
     /// Put the cursor in the composer next frame.
     pub focus_composer: bool,
     /// You clicked away from this channel's message box: it stays without the
@@ -625,6 +628,10 @@ pub struct LocalPrefs {
     /// A send button in the message box.
     pub send_button: bool,
     pub streamer_mode: bool,
+    /// Discord's "Automatically enable Streamer Mode if OBS or XSplit are
+    /// running" (its `autoToggle`, on by default): only while Detect
+    /// Running Games is on, the one time RustCord looks at the programs.
+    pub streamer_auto: bool,
     pub streamer_hide_personal: bool,
     pub streamer_hide_invites: bool,
     pub streamer_no_sounds: bool,
@@ -802,6 +809,7 @@ impl Default for LocalPrefs {
             sync_theme: true,
             send_button: false,
             streamer_mode: false,
+            streamer_auto: true,
             streamer_hide_personal: true,
             streamer_hide_invites: true,
             streamer_no_sounds: true,
@@ -1012,6 +1020,7 @@ pub fn apply_prefs(prefs: &LocalPrefs) {
     crate::ui::profile_theme::SYNCED.store(prefs.profile_theme_sync, Relaxed);
     crate::ui::CUSTOM_SATURATION.store(if prefs.saturation_custom { prefs.saturation.clamp(0.0, 1.0) } else { 1.0 }.to_bits(), Relaxed);
     crate::ui::HIDE_INVITES.store(prefs.streaming_hides(|p| p.streamer_hide_invites), Relaxed);
+    crate::streamer::set_hides_personal(prefs.streaming_hides(|p| p.streamer_hide_personal));
     crate::ui::IMAGE_ALT.store(prefs.image_descriptions, Relaxed);
     crate::ui::LEGACY_INPUT.store(prefs.legacy_chat_input, Relaxed);
     crate::diagnostics::set_debug(prefs.debug_logging);
@@ -1821,7 +1830,7 @@ impl RustCord {
     pub fn speak(&mut self, channel: Id, msg: Id) {
         self.stop_speaking();
         let Some(m) = self.store.message(channel, msg) else { return };
-        let who = self.store.nick_in(None, Some(channel), m.author.id).unwrap_or_else(|| m.display_name().to_string());
+        let who = self.store.nick_in(None, Some(channel), m.author.id).unwrap_or_else(|| crate::streamer::author(m).into_owned());
         let said = self.plain_mentions(m, &m.content);
         let text = crate::i18n::trf("{who} said {text}", &[("who", &who), ("text", &said)]);
         #[cfg(windows)]

@@ -1045,6 +1045,7 @@ impl RustCord {
                         ui.spacing_mut().item_spacing.y = 4.0;
                         ui.add_space(if content.height() < 520.0 { 24.0 } else { 64.0 });
                         match self.settings_tab {
+                            tab if self.streamer_covers(tab) => self.streamer_page(ui, &t),
                             SettingsTab::Account if standing => self.standing_page(ui, &t),
                             SettingsTab::Account => self.account_tab(ui, &t),
                             SettingsTab::Profiles => self.profiles_tab(ui, &t),
@@ -1156,9 +1157,9 @@ impl RustCord {
             self.api_get_once("us:sessions", "/auth/sessions");
         }
         let reveal_id = egui::Id::new("settings_reveal");
-        // Streamer Mode: your email and phone stay hidden, with no way to show them.
-        let streaming = self.prefs.streaming_hides(|p| p.streamer_hide_personal);
-        let reveal = !streaming && ui.data(|d| d.get_temp::<bool>(reveal_id).unwrap_or(false));
+        // (While Streamer Mode hides personal information the whole page is
+        // covered, as Discord's is: see `streamer_covers`.)
+        let reveal = ui.data(|d| d.get_temp::<bool>(reveal_id).unwrap_or(false));
         section(ui, t, 0, "Account Info");
         // Discord's settings rows: the label on the left; on the right the
         // value (16 px medium, "Reveal" 4 px after it), then 16 px to a 40 px
@@ -1172,7 +1173,7 @@ impl RustCord {
             if !button.is_empty() {
                 right += Button::secondary(button).measure(ui) + 16.0;
             }
-            if reveal_toggle && !streaming {
+            if reveal_toggle {
                 right += measure(crate::i18n::tr(if reveal { "Hide" } else { "Reveal" })) + 4.0;
             }
             let label_w = ui.available_width() - right - 16.0;
@@ -1194,10 +1195,8 @@ impl RustCord {
                         clicked = secondary_button(ui, t, button).clicked();
                         ui.add_space(12.0);
                     }
-                    if reveal_toggle && !streaming {
-                        if ui.add(egui::Label::new(RichText::new(crate::i18n::tr(if reveal { "Hide" } else { "Reveal" })).font(crate::style::medium(16.0)).color(t.text_link)).selectable(false).sense(Sense::click())).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                            ui.data_mut(|d| d.insert_temp(reveal_id, !reveal));
-                        }
+                    if reveal_toggle && ui.add(egui::Label::new(RichText::new(crate::i18n::tr(if reveal { "Hide" } else { "Reveal" })).font(crate::style::medium(16.0)).color(t.text_link)).selectable(false).sense(Sense::click())).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                        ui.data_mut(|d| d.insert_temp(reveal_id, !reveal));
                     }
                     ui.label(RichText::new(value).font(crate::style::medium(16.0)).color(t.text_normal));
                 });
@@ -1783,7 +1782,7 @@ impl RustCord {
             .values()
             .filter(|r| r.kind == 2)
             .map(|r| match &r.user {
-                Some(u) => (r.id, u.display_name().to_string(), u.username.clone(), Some(u.avatar_or_default(64))),
+                Some(u) => (r.id, crate::streamer::name(u).into_owned(), crate::streamer::username(u).into_owned(), Some(u.avatar_or_default(64))),
                 None => (r.id, r.id.to_string(), String::new(), None),
             })
             .collect();
@@ -1819,7 +1818,7 @@ impl RustCord {
             .values()
             .filter(|r| r.user_ignored && r.kind != 2)
             .map(|r| match &r.user {
-                Some(u) => (u.display_name().to_string(), u.username.clone(), Some(u.avatar_or_default(64))),
+                Some(u) => (crate::streamer::name(u).into_owned(), crate::streamer::username(u).into_owned(), Some(u.avatar_or_default(64))),
                 None => (r.id.to_string(), String::new(), None),
             })
             .collect();
@@ -2633,10 +2632,18 @@ impl RustCord {
             self.prefs.streamer_mode = v;
             changed = true;
         }
+        // (Only while Detect Running Games is on: that is when RustCord
+        // looks at the programs running.)
+        if self.prefs.experiments.game_detection {
+            if let Some(v) = toggle_row(ui, t, "Automatically enable Streamer Mode if OBS or XSplit are running", "", self.prefs.streamer_auto) {
+                self.prefs.streamer_auto = v;
+                changed = true;
+            }
+        }
         subheading(ui, t, "If Streamer Mode is enabled...");
         let p = &mut self.prefs;
         for (title, desc, value) in [
-            ("Hide my personal information, such as email, connected accounts and notes", "Your email and phone number in Settings stay masked and your connected accounts aren't listed.", &mut p.streamer_hide_personal),
+            ("Hide my personal information, such as email, connected accounts and notes", "Usernames are cut to their first letter, bios, notes and connected accounts are hidden, and Settings covers the pages with your account details.", &mut p.streamer_hide_personal),
             ("Disable all sound effects", "", &mut p.streamer_no_sounds),
             ("Disable notifications", "", &mut p.streamer_no_notifications),
         ] {

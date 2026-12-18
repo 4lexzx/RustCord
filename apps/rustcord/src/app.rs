@@ -2149,7 +2149,7 @@ impl RustCord {
                     let known = self.store.relationships.entry(user).or_insert_with(|| discord::model::Relationship { id: user, kind: 0, user_ignored: false, nickname: None, user: None, since: None });
                     known.user_ignored = on;
                     self.voice_warning_watch();
-                    let name = self.store.users.get(&user).map(|u| u.display_name().to_string()).unwrap_or_default();
+                    let name = self.store.users.get(&user).map(|u| crate::streamer::name(u).into_owned()).unwrap_or_default();
                     self.toast_success(crate::i18n::trf(if on { "{username} ignored" } else { "{username} unignored" }, &[("username", &name)]));
                 }
                 Err(e) => {
@@ -2682,7 +2682,7 @@ impl RustCord {
                 } else {
                     msg.content.clone()
                 };
-                let alert = (self.store.should_alert(&msg) && !ephemeral).then(|| (msg.guild_id, self.store.nick_in(None, Some(channel), author).unwrap_or_else(|| msg.display_name().to_string()), text, msg.author.avatar_or_default(128)));
+                let alert = (self.store.should_alert(&msg) && !ephemeral).then(|| (msg.guild_id, self.store.nick_in(None, Some(channel), author).unwrap_or_else(|| crate::streamer::author(&msg).into_owned()), text, msg.author.avatar_or_default(128)));
                 if let Some(c) = self.store.channels.get_mut(&channel).filter(|_| !ephemeral) {
                     c.last_message_id = Some(msg.id);
                 }
@@ -4414,7 +4414,7 @@ impl RustCord {
         // them with "@" off.
         let mine = Some(m.author.id) == self.store.me_id();
         let author_id = m.author.id;
-        let author = self.store.nick_in(None, Some(channel), author_id).unwrap_or_else(|| m.display_name().to_string());
+        let author = self.store.nick_in(None, Some(channel), author_id).unwrap_or_else(|| crate::streamer::author(m).into_owned());
         let mention = !mine && !self.ctx.input(|i| i.modifiers.shift) && self.rencord.reply_mention(channel, author_id);
         self.reply = Some(ReplyTarget { channel, msg, author, mention });
         self.ctx.memory_mut(|mem| mem.request_focus(egui::Id::new(("composer", channel.0))));

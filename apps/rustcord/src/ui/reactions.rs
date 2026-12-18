@@ -394,7 +394,7 @@ impl RustCord {
                                     let shown = self.store.name_in(guild, Some(channel), u);
                                     let p = ui.painter_at(row.with_max_x(row.right() - if manage { 44.0 } else { 12.0 }));
                                     let name = super::paint_text_emoji(ui, &p, pos2(av.right() + 8.0, row.center().y), &shown, crate::style::medium(16.0), t.header_primary);
-                                    p.text(pos2(name.right() + 6.0, row.center().y + 1.0), Align2::LEFT_CENTER, &u.username, FontId::proportional(14.0), t.text_muted);
+                                    p.text(pos2(name.right() + 6.0, row.center().y + 1.0), Align2::LEFT_CENTER, crate::streamer::username(u), FontId::proportional(14.0), t.text_muted);
                                     if resp.clicked() {
                                         if delete {
                                             remove = Some(u.id);

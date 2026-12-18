@@ -1091,7 +1091,7 @@ impl RustCord {
         let store = &self.store;
         let name_of = |u: &User| -> (String, Color32) {
             let m = store.members.get(&(gid, u.id));
-            let name = m.and_then(|m| m.nick.clone()).unwrap_or_else(|| u.username.clone());
+            let name = m.and_then(|m| m.nick.clone()).unwrap_or_else(|| crate::streamer::username(u).into_owned());
             let color = m.and_then(|m| store.role_color(Some(gid), &m.roles)).map(rgb).unwrap_or(t.text_normal);
             (name, color)
         };

@@ -235,7 +235,7 @@ impl RustCord {
             let dm_with: Vec<Id> = self.store.dm_list().iter().filter_map(|c| self.store.channels.get(c)).filter(|c| c.kind == channel_kind::DM).filter_map(|c| c.recipients.first().map(|u| u.id)).collect();
             for r in self.store.relationships.values().filter(|r| r.kind == 1 && !dm_with.contains(&r.id)) {
                 if let Some(u) = self.store.users.get(&r.id) {
-                    let row = Row::Item { label: u.display_name().to_string(), sub: u.username.clone(), avatar: Some(u.avatar_or_default(64)), look: Look::Avatar, to: Target::User(u.id) };
+                    let row = Row::Item { label: crate::streamer::name(u).into_owned(), sub: crate::streamer::username(u).into_owned(), avatar: Some(u.avatar_or_default(64)), look: Look::Avatar, to: Target::User(u.id) };
                     add(&mut found, score(u.display_name(), &u.username, q), row);
                 }
             }

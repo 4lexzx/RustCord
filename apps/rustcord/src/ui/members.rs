@@ -123,7 +123,7 @@ impl RustCord {
                             ui.multiply_opacity(0.3);
                         }
                         let av = Rect::from_center_size(pos2(inner.left() + 24.0, inner.center().y), vec2(32.0, 32.0));
-                        let name = nick.clone().unwrap_or_else(|| user.display_name().to_string());
+                        let name = nick.clone().unwrap_or_else(|| crate::streamer::name(user).into_owned());
                         paint_avatar(ui, av, Some(super::avatar_uri(user, 64, resp.hovered())), &name);
                         if let Some(deco) = super::decoration_uri(user, resp.hovered()) {
                             egui::Image::new(deco).paint_at(ui, av.expand(av.width() * 0.1));

@@ -1635,8 +1635,10 @@ impl Store {
         self.channels.get(&id).map(|c| self.label(c)).unwrap_or_else(|| "unknown".into())
     }
 
+    /// (A DM's people by their names as Streamer Mode leaves them, as in
+    /// Discord's channel names.)
     pub fn channel_label(c: &Channel) -> String {
-        Self::label_with(c, |u| u.display_name())
+        Self::label_with(c, crate::streamer::name)
     }
 
     /// A channel's name as you see it: [`Self::channel_label`], with your
@@ -1644,14 +1646,14 @@ impl Store {
     /// unnamed group (Discord's channel name: the DM list, the chat header,
     /// "Message @…").
     pub fn label<'a>(&'a self, c: &'a Channel) -> String {
-        Self::label_with(c, |u| self.friend_nickname(u.id).unwrap_or_else(|| u.display_name()))
+        Self::label_with(c, |u| self.friend_nickname(u.id).map_or_else(|| crate::streamer::name(u), std::borrow::Cow::Borrowed))
     }
 
-    fn label_with<'a>(c: &'a Channel, name: impl Fn(&'a User) -> &'a str) -> String {
+    fn label_with<'a>(c: &'a Channel, name: impl Fn(&'a User) -> std::borrow::Cow<'a, str>) -> String {
         if let Some(n) = c.name.as_deref().filter(|n| !n.is_empty()) {
             return n.to_string();
         }
-        let names: Vec<&str> = c.recipients.iter().map(name).collect();
+        let names: Vec<std::borrow::Cow<str>> = c.recipients.iter().map(name).collect();
         if names.is_empty() {
             crate::i18n::tr("Unnamed").into()
         } else {
@@ -1680,9 +1682,10 @@ impl Store {
         channel.filter(|c| self.is_dm_channel(*c)).and_then(|_| self.friend_nickname(user)).map(String::from)
     }
 
-    /// [`Self::nick_in`], else their display name (NicknameUtils.getName).
+    /// [`Self::nick_in`], else their display name (NicknameUtils.getName:
+    /// cut short by Streamer Mode when it's only their username).
     pub fn name_in(&self, guild: Option<Id>, channel: Option<Id>, user: &User) -> String {
-        self.nick_in(guild, channel, user.id).unwrap_or_else(|| user.display_name().to_string())
+        self.nick_in(guild, channel, user.id).unwrap_or_else(|| crate::streamer::name(user).into_owned())
     }
 
     pub fn role_name(&self, guild: Option<Id>, role: Id) -> Option<String> {
@@ -3213,13 +3216,14 @@ impl Store {
             return;
         }
         let friend_nick = self.is_dm_channel(ch).then(|| self.friend_nickname(user)).flatten();
+        // (Their name as Streamer Mode leaves it, as Discord's typing line does.)
+        let member_user = User::deserialize(&v["member"]["user"]).ok().filter(|u| !u.username.is_empty());
         let name = v["member"]["nick"]
             .as_str()
             .or(friend_nick)
-            .or_else(|| v["member"]["user"]["global_name"].as_str())
-            .or_else(|| v["member"]["user"]["username"].as_str())
             .map(String::from)
-            .or_else(|| self.users.get(&user).map(|u| u.display_name().to_string()))
+            .or_else(|| member_user.as_ref().map(|u| crate::streamer::name(u).into_owned()))
+            .or_else(|| self.users.get(&user).map(|u| crate::streamer::name(u).into_owned()))
             .unwrap_or_else(|| crate::i18n::tr("Someone").into());
         let list = self.typing.entry(ch).or_default();
         list.retain(|t| t.user != user);
