@@ -1,5 +1,6 @@
 //! egui rendering. Each submodule adds `impl RustCord` blocks.
 
+mod badge_notice;
 mod call;
 mod chat;
 mod chat_placeholder;
@@ -65,6 +66,7 @@ mod nitro_home;
 mod nitro_settings;
 mod nitro_subscriber;
 mod gradient;
+mod role_style;
 mod settings_icons;
 mod shortcuts;
 mod brand_icons;
@@ -92,6 +94,7 @@ pub(crate) mod thread;
 pub mod user_guild_settings;
 pub mod group_dm;
 pub mod autoscroll;
+pub mod scroll;
 pub mod add_server;
 pub mod request_log;
 mod experimental;
@@ -99,12 +102,15 @@ mod registered_games;
 pub mod spam_warnings;
 pub mod leaving;
 pub mod spotify_player;
+pub mod spotify_card;
 pub mod app_directory;
 pub mod discover;
 pub mod voice_notice;
+pub mod streamer_notice;
 pub mod updates;
 pub mod typed_shortcuts;
 pub mod toast;
+mod translate_send;
 pub mod voice_message;
 
 use crate::app::{RustCord, Screen};
@@ -435,6 +441,15 @@ impl RustCord {
         self.voice_notice_ui(ctx);
         let notice = self.preview_bar(ctx) || notice;
         self.view_as_notice_ui(ctx);
+        let viewing_as = self.store.view_as.is_some_and(|(g, _)| self.current_guild == Some(g));
+        let notice = self.streamer_notice_ui(ctx, notice || viewing_as) || notice;
+        // One notice at a time: the badge's waits for the others.
+        let notice = if !notice && self.store.view_as.is_none() && self.badge_notice_shown() {
+            self.badge_notice_ui(ctx);
+            true
+        } else {
+            notice
+        };
         let start = std::time::Instant::now();
         // Like Discord's, the channel list's right edge drags (the whole
         // sidebar 264–432 wide); the width is remembered. (Under the
@@ -619,6 +634,7 @@ impl RustCord {
         self.plus_menu_ui(ctx);
         self.poll_dialog_ui(ctx);
         self.schedule_dialog_ui(ctx);
+        self.translate_modal_ui(ctx);
         self.expression_picker_ui(ctx);
         self.app_launcher_ui(ctx);
         self.mention_list_ui(ctx);
@@ -913,6 +929,21 @@ pub fn animating() -> bool {
 
 /// Settings → Accessibility → Reduced motion: nothing animates.
 pub static REDUCED_MOTION: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Settings → Process Viewer → High Performance Mode: extras that cost
+/// memory, processor or downloads are off (see `LocalPrefs::high_performance`).
+pub static HIGH_PERFORMANCE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn high_performance() -> bool {
+    HIGH_PERFORMANCE.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Whether a mouse button went down on `resp` this frame: the moment
+/// Discord starts loading what the click will open (its popouts' "preload").
+/// Never on hover, and never for a touch, which may be a swipe to scroll:
+/// passing the pointer over rows asks Discord for nothing.
+pub fn pressed_with_mouse(resp: &egui::Response) -> bool {
+    resp.is_pointer_button_down_on() && resp.ctx.input(|i| i.pointer.any_pressed() && !i.any_touches())
+}
 /// Settings → Chat → "Play animated emoji" (Discord's animate_emoji).
 pub static ANIMATE_EMOJI: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 /// Discord's "Play sticker animations": 0 always, 1 on hover, 2 never.
@@ -2226,12 +2257,19 @@ fn along(stops: &[Color32], t: f32) -> Color32 {
 /// (the renderer's mask marker: u moved up by the font texture's width × 2).
 fn diagonal_gradient(painter: &egui::Painter, galley: &std::sync::Arc<egui::Galley>, stops: &[Color32]) -> std::sync::Arc<egui::Galley> {
     let size = galley.size();
+    mask_fill(painter, galley, |p| along(stops, ((to_right_bottom(p, size) - 0.1) / 0.8).clamp(0.0, 1.0)))
+}
+
+/// `galley` as a CSS `background-clip: text` mask: each glyph corner takes
+/// the fill's colour at that point (`fill_at`, in the galley's own
+/// coordinates), which the GPU blends across the letter, and the letters
+/// carry the renderer's mask marker (see [`diagonal_gradient`]).
+pub(crate) fn mask_fill(painter: &egui::Painter, galley: &std::sync::Arc<egui::Galley>, fill_at: impl Fn(egui::Pos2) -> Color32) -> std::sync::Arc<egui::Galley> {
     let mask_shift = 2.0 * painter.ctx().fonts(|f| f.font_image_size())[0] as f32;
     let mut out = (**galley).clone();
     for row in &mut out.rows {
         for v in &mut row.visuals.mesh.vertices {
-            let t = to_right_bottom(v.pos, size);
-            v.color = along(stops, ((t - 0.1) / 0.8).clamp(0.0, 1.0));
+            v.color = fill_at(v.pos);
             v.uv.x += mask_shift;
             v.uv.y = -v.uv.y.abs();
         }

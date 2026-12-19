@@ -180,6 +180,9 @@ pub struct GoLiveUi {
     pub own_stage: bool,
     /// Go Live waits for the desktop's own screen picker.
     pub picking: Option<Picking>,
+    /// Toggle Screen Share looks for the window of the game you're playing:
+    /// the call it was pressed in (its `VoiceSession::gen`), and the answer.
+    pub game_window: Option<(u64, std::sync::mpsc::Receiver<Option<voice::ScreenSource>>)>,
     /// The call's "Show New Message Previews".
     pub message_previews: MessagePreviews,
     /// The pass (`cumulative_pass_nr`) in which the call last showed a stream you
@@ -508,6 +511,65 @@ impl RustCord {
         });
     }
 
+    /// Custom Keybinds' Toggle Screen Share (Discord's TOGGLE_GO_LIVE_STREAMING):
+    /// stops your stream; otherwise, in a call you can stream in, streams the
+    /// game RustCord sees you playing, with your last Go Live settings. Like
+    /// Discord's, it starts nothing while no game is recognised.
+    pub fn toggle_screen_share_key(&mut self) {
+        if self.go_live.is_some() {
+            self.stop_go_live();
+            return;
+        }
+        // (A search left from an earlier call doesn't hold this one up.)
+        let searching = |gen: u64| self.golive_ui.game_window.as_ref().is_some_and(|(g, _)| *g == gen);
+        let Some(gen) = self.voice.as_ref().filter(|v| self.can_go_live() && !searching(v.gen)).map(|v| v.gen) else { return };
+        let Some(pid) = self.games.playing.as_ref().map(|p| p.pid) else {
+            log::info!("go live: Toggle Screen Share pressed, but no game is recognised");
+            return;
+        };
+        let (tx, rx) = std::sync::mpsc::channel();
+        let ctx = self.ctx.clone();
+        // Listing the windows takes a moment: off the UI thread.
+        let spawned = std::thread::Builder::new().name("rustcord-game-window".into()).spawn(move || {
+            let found = voice::screen_sources().ok().and_then(|list| list.into_iter().find(|s| s.is_window && crate::games::window_pid(&s.id) == Some(pid)));
+            let _ = tx.send(found);
+            ctx.request_repaint();
+        });
+        if spawned.is_ok() {
+            self.golive_ui.game_window = Some((gen, rx));
+        }
+    }
+
+    /// Toggle Screen Share's search answered: stream the game's window if
+    /// you're still in the same call (not one joined since) and not live yet.
+    fn game_window_found(&mut self) {
+        let Some(answer) = self.golive_ui.game_window.as_ref().and_then(|(_, rx)| match rx.try_recv() {
+            Ok(answer) => Some(answer),
+            Err(std::sync::mpsc::TryRecvError::Empty) => None,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => Some(None),
+        }) else {
+            return;
+        };
+        let Some((gen, _)) = self.golive_ui.game_window.take() else { return };
+        let Some(source) = answer else {
+            log::info!("go live: the game you're playing has no window to stream");
+            return;
+        };
+        if !self.can_go_live() || self.voice.as_ref().is_none_or(|v| v.gen != gen) {
+            return;
+        }
+        // The Go Live window's settings as it would open with them.
+        let (premium, tier) = (self.stream_premium(), self.voice_guild_tier());
+        let prefs = &self.voice_ui.prefs;
+        let preset = if matches!(prefs.stream_preset, PRESET_GAMING | PRESET_SCREENSHARE | PRESET_CUSTOM) { prefs.stream_preset } else { PRESET_GAMING };
+        let (height, fps) = (prefs.stream_resolution, prefs.stream_fps);
+        let custom_ok = matches!(height, 0 | 720 | 1080 | 1440) && matches!(fps, 15 | 30 | 60) && stream_quality_allowed(premium, tier, height, fps);
+        let custom = if custom_ok { voice::StreamQuality { max_height: height, fps } } else { voice::StreamQuality { max_height: 720, fps: 30 } };
+        let audio = !prefs.mute_stream_audio;
+        log::info!("go live: Toggle Screen Share streams the game's window");
+        self.share_source(source, preset_quality(preset, premium, tier, custom), audio);
+    }
+
     /// Go Live with `source`, or switch the stream that's running to it. Where the desktop
     /// picks the screen or window itself, its picker comes first, as in Discord: the stream
     /// starts or changes once something is chosen.
@@ -741,6 +803,7 @@ impl RustCord {
         self.stop_watching();
         self.share_picker = None;
         self.golive_ui.picking = None;
+        self.golive_ui.game_window = None;
     }
 
     // ---- gateway ------------------------------------------------------------------
@@ -936,6 +999,7 @@ impl RustCord {
             self.golive_ui.picking = None;
         }
         self.picked();
+        self.game_window_found();
         let now = Instant::now();
         if self.go_live.as_ref().is_some_and(|g| !g.connected && now >= g.requested_at + SETUP_TIMEOUT) {
             self.stop_go_live();
@@ -1157,7 +1221,7 @@ impl RustCord {
         if several {
             // Whose stream it is, bottom-left.
             let gid = self.store.channels.get(&channel).and_then(|c| c.guild_id);
-            let name = self.store.nick_in(gid, Some(channel), streamer).or_else(|| self.store.users.get(&streamer).map(|u| u.display_name().to_string())).unwrap_or_default();
+            let name = self.store.nick_in(gid, Some(channel), streamer).or_else(|| self.store.users.get(&streamer).map(|u| crate::streamer::name(u).into_owned())).unwrap_or_default();
             let g = p.layout_no_wrap(name, bold_font(12.5), Color32::WHITE);
             let label = Rect::from_min_size(pos2(rect.left() + 8.0, rect.bottom() - 8.0 - 22.0), vec2(g.size().x + 16.0, 22.0));
             p.rect_filled(label, 6.0, Color32::from_black_alpha(170));
@@ -1250,7 +1314,7 @@ impl RustCord {
             .iter()
             .map(|w| {
                 let gid = self.store.channels.get(&w.channel).and_then(|c| c.guild_id);
-                let name = self.store.nick_in(gid, Some(w.channel), w.streamer).or_else(|| self.store.users.get(&w.streamer).map(|u| u.display_name().to_string())).unwrap_or_default();
+                let name = self.store.nick_in(gid, Some(w.channel), w.streamer).or_else(|| self.store.users.get(&w.streamer).map(|u| crate::streamer::name(u).into_owned())).unwrap_or_default();
                 (w.streamer, name)
             })
             .collect()
@@ -1697,7 +1761,7 @@ impl RustCord {
                     // (Discord's grid), 24 between rows.
                     ui.allocate_ui_with_layout(vec2(width, content_height), egui::Layout::top_down(egui::Align::Min), |ui| {
                         ui.set_min_size(vec2(width, content_height));
-                        egui::ScrollArea::vertical().id_salt("share_sources").auto_shrink([false, false]).max_height(content_height).show(ui, |ui| {
+                        crate::ui::scroll::vertical().id_salt("share_sources").auto_shrink([false, false]).max_height(content_height).show(ui, |ui| {
                             ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
                             ui.add_space(8.0);
                             let note = |ui: &mut Ui, text: &str| {

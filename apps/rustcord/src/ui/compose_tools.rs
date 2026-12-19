@@ -13,7 +13,7 @@ use crate::style::{bold_font, icon, icon_font, overlay, POPOUT_SHADOW, Theme};
 use chrono::{DateTime, Datelike, Duration, Local, NaiveDate, TimeZone, Timelike};
 use discord::model::{channel_kind, Id, Message, Poll};
 use eframe::egui::{
-    self, pos2, vec2, Align2, Color32, FontId, Frame, Key, Margin, Order, Pos2, Rect, RichText, ScrollArea, Sense, Stroke,
+    self, pos2, vec2, Align2, Color32, FontId, Frame, Key, Margin, Order, Pos2, Rect, RichText, Sense, Stroke,
     TextEdit, Ui,
 };
 use reqwest::Method;
@@ -949,7 +949,7 @@ impl RustCord {
                 ui.add_space(16.0);
                 section_label(ui, t, "Description");
                 Frame::none().fill(t.input_bg).rounding(8.0).inner_margin(10.0).show(ui, |ui| {
-                    ScrollArea::vertical().max_height(112.0).show(ui, |ui| {
+                    crate::ui::scroll::vertical().max_height(112.0).show(ui, |ui| {
                         ui.add(TextEdit::multiline(&mut d.description)
                             .id(egui::Id::new(("upload_alt", &d.uri)))
                             .hint_text(crate::i18n::tr("Enter a description... (optional)"))
@@ -1658,7 +1658,7 @@ impl RustCord {
             // Commands.
             let list = Rect::from_min_max(pos2(rail_rect.right() + 12.0, rect.top() + 8.0), pos2(rect.right() - 12.0, rect.bottom() - 8.0));
             let mut lui = ui.new_child(egui::UiBuilder::new().max_rect(list).layout(egui::Layout::top_down(egui::Align::Min)));
-            ScrollArea::vertical().auto_shrink([false, false]).show(&mut lui, |ui| {
+            crate::ui::scroll::vertical().auto_shrink([false, false]).show(&mut lui, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 if shown.is_empty() {
                     ui.add_space(20.0);

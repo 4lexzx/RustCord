@@ -282,13 +282,18 @@ pub struct VoicePrefs {
     /// voice activity. The key is a Windows virtual-key code (0: not set yet).
     pub push_to_talk: bool,
     pub ptt_key: u32,
-    /// System > Custom Keybinds: Toggle Mute and Toggle Deafen (Windows), a
-    /// virtual key (a mouse button too) with `overlay::MOD_*` modifier bits,
-    /// as recorded by `hotkey::toggle_combo_pressed`; key 0: not set.
+    /// System > Custom Keybinds: Toggle Mute, Toggle Deafen, Toggle Screen
+    /// Share and Toggle Streamer Mode (Windows), a virtual key (a mouse button
+    /// too) with `overlay::MOD_*` modifier bits, as recorded by
+    /// `hotkey::toggle_combo_pressed`; key 0: not set.
     pub toggle_mute_key: u32,
     pub toggle_mute_mods: u32,
     pub toggle_deafen_key: u32,
     pub toggle_deafen_mods: u32,
+    pub toggle_screen_share_key: u32,
+    pub toggle_screen_share_mods: u32,
+    pub toggle_streamer_mode_key: u32,
+    pub toggle_streamer_mode_mods: u32,
     /// Input Profile → Custom: the processing switches are yours to set.
     pub custom_profile: bool,
     /// Chosen camera (`voice::CameraDevice::id`) and its name; `None`: the first one.
@@ -360,6 +365,10 @@ impl Default for VoicePrefs {
             sound_uses: Default::default(),
             push_to_talk: false,
             ptt_key: 0,
+            toggle_screen_share_key: 0,
+            toggle_screen_share_mods: 0,
+            toggle_streamer_mode_key: 0,
+            toggle_streamer_mode_mods: 0,
             toggle_mute_key: 0,
             toggle_mute_mods: 0,
             toggle_deafen_key: 0,
@@ -406,6 +415,10 @@ impl VoicePrefs {
         self.toggle_mute_mods = old.toggle_mute_mods;
         self.toggle_deafen_key = old.toggle_deafen_key;
         self.toggle_deafen_mods = old.toggle_deafen_mods;
+        self.toggle_screen_share_key = old.toggle_screen_share_key;
+        self.toggle_screen_share_mods = old.toggle_screen_share_mods;
+        self.toggle_streamer_mode_key = old.toggle_streamer_mode_key;
+        self.toggle_streamer_mode_mods = old.toggle_streamer_mode_mods;
     }
 
     /// A toggle keybind as (key, modifiers), `None` while not set.
@@ -413,6 +426,8 @@ impl VoicePrefs {
         let (key, mods) = match which {
             crate::hotkey::Toggle::Mute => (self.toggle_mute_key, self.toggle_mute_mods),
             crate::hotkey::Toggle::Deafen => (self.toggle_deafen_key, self.toggle_deafen_mods),
+            crate::hotkey::Toggle::ScreenShare => (self.toggle_screen_share_key, self.toggle_screen_share_mods),
+            crate::hotkey::Toggle::StreamerMode => (self.toggle_streamer_mode_key, self.toggle_streamer_mode_mods),
         };
         (key != 0).then_some((key, mods))
     }
@@ -423,6 +438,8 @@ impl VoicePrefs {
         match which {
             crate::hotkey::Toggle::Mute => (self.toggle_mute_key, self.toggle_mute_mods) = (key, mods),
             crate::hotkey::Toggle::Deafen => (self.toggle_deafen_key, self.toggle_deafen_mods) = (key, mods),
+            crate::hotkey::Toggle::ScreenShare => (self.toggle_screen_share_key, self.toggle_screen_share_mods) = (key, mods),
+            crate::hotkey::Toggle::StreamerMode => (self.toggle_streamer_mode_key, self.toggle_streamer_mode_mods) = (key, mods),
         }
     }
 
@@ -539,9 +556,8 @@ impl VoiceUi {
         voice::set_fullscreen_fix(self.prefs.fullscreen_fix);
         // (Push to Talk without a key yet would mute you for good: voice activity until one is set.)
         crate::hotkey::set_push_to_talk((self.prefs.push_to_talk && self.prefs.ptt_key != 0).then_some(self.prefs.ptt_key));
-        use crate::hotkey::Toggle;
         let toggle = |which| self.prefs.toggle_key(which).filter(|_| !self.prefs.toggle_is_push_to_talk(which));
-        crate::hotkey::set_toggle_keys(toggle(Toggle::Mute), toggle(Toggle::Deafen));
+        crate::hotkey::set_toggle_keys(crate::hotkey::Toggle::ALL.map(toggle));
     }
 
     /// Whether the mic test is running. One that stopped by itself (its idle
@@ -965,6 +981,21 @@ impl RustCord {
         let share = self.sharing_activity();
         let fresh = std::mem::take(&mut self.spotify_fresh);
         self.backend.send(Command::SpotifyPoll { share, user, fresh });
+    }
+
+    /// What SoundCloud plays in a browser goes into your presence ("Listening
+    /// to SoundCloud", see `soundcloud`) while online; off with "Share my
+    /// activity", or Activity Privacy's SoundCloud switch. The backend is told
+    /// when that changes and after each new session; it hears of songs itself.
+    pub fn soundcloud_tick(&mut self) {
+        if self.demo {
+            return;
+        }
+        let share = self.conn == crate::app::ConnState::Online && self.sharing_activity() && self.prefs.soundcloud_status;
+        if self.soundcloud_sent != Some(share) {
+            self.soundcloud_sent = Some(share);
+            self.backend.send(Command::SoundCloud { share });
+        }
     }
 
     /// Discord's "Share my activity" is on, as far as is known: not until the

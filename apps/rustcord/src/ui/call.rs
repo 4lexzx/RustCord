@@ -409,7 +409,7 @@ impl RustCord {
                 p.galley(r.center() - g.size() / 2.0, g, t.header_primary);
                 right = r.left() + 6.0;
             }
-            let names: Vec<String> = viewers.iter().filter_map(|v| self.store.users.get(v).map(|u| u.display_name().to_string())).collect();
+            let names: Vec<String> = viewers.iter().filter_map(|v| self.store.users.get(v).map(|u| crate::streamer::name(u).into_owned())).collect();
             let first = right;
             for v in viewers.iter().take(4).rev() {
                 let user = self.store.users.get(v);
@@ -432,8 +432,8 @@ impl RustCord {
         paint_avatar(ui, av, user.as_ref().map(|u| u.avatar_or_default(48)), user.as_ref().map_or("?", |u| u.display_name()));
         x = av.right() + 8.0;
         let nick = self.store.nick_in(gid, Some(channel), streamer);
-        let shown = nick.or_else(|| user.as_ref().map(|u| u.display_name().to_string())).unwrap_or_default();
-        let handle = user.as_ref().map(|u| format!(" (@{})", u.username)).unwrap_or_default();
+        let shown = nick.or_else(|| user.as_ref().map(|u| crate::streamer::name(u).into_owned())).unwrap_or_default();
+        let handle = user.as_ref().map(|u| format!(" (@{})", crate::streamer::username(u))).unwrap_or_default();
         let r = paint_text_emoji(ui, &left_clip, pos2(x, cy), &format!("{shown}{handle}"), bold_font(14.5), t.header_primary);
         x = r.right();
         if let Some((verb, what, _, _)) = self.stream_activity(streamer) {
@@ -469,7 +469,7 @@ impl RustCord {
                 let user = if Some(id) == me { self.store.me.clone() } else { self.store.users.get(&id).cloned() };
                 let nick = self.store.nick_in(gid, Some(channel), id);
                 // (Empty until their name arrives: the tile shows a stand-in bar.)
-                let name = nick.or_else(|| user.as_ref().map(|u| u.display_name().to_string())).unwrap_or_default();
+                let name = nick.or_else(|| user.as_ref().map(|u| crate::streamer::name(u).into_owned())).unwrap_or_default();
                 let profile = self.profiles.get(&(id, gid)).or_else(|| self.profiles.get(&(id, None))).and_then(|r| r.as_ref().ok());
                 // As Discord: the profile theme's colours, or the banner colour, or
                 // the avatar's own colour (as a banner-less profile has it).
@@ -618,7 +618,7 @@ impl RustCord {
             let size = vec2(MIN_TILE_W, MIN_TILE_W * 9.0 / 16.0);
             let cols = (((area.width() + TILE_GAP) / (size.x + TILE_GAP)).floor() as usize).max(1);
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(area));
-            egui::ScrollArea::vertical().id_salt("call_tiles").auto_shrink([false, false]).show(&mut child, |ui| {
+            crate::ui::scroll::vertical().id_salt("call_tiles").auto_shrink([false, false]).show(&mut child, |ui| {
                 let rows = n.div_ceil(cols);
                 let row_w = cols as f32 * size.x + (cols - 1) as f32 * TILE_GAP;
                 let (space, _) = ui.allocate_exact_size(vec2(ui.available_width(), rows as f32 * (size.y + TILE_GAP)), Sense::hover());
@@ -1436,7 +1436,7 @@ impl RustCord {
                 };
                 let av = Rect::from_min_size(pos2(x, stage.center().y - size / 2.0), vec2(size, size));
                 x += size + gap;
-                let name = user.as_ref().map_or("?", |u| u.display_name()).to_string();
+                let name = user.as_ref().map_or_else(|| "?".to_string(), |u| crate::streamer::name(u).into_owned());
                 if presence == Presence::Ringing {
                     paint_ringing(ui, &p, av.center(), size / 2.0);
                 }
