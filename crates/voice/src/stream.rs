@@ -504,8 +504,6 @@ pub(crate) async fn run_stream(
             .map_or(250_000, |video| video.settings.bit_rate()),
         Instant::now(),
     );
-    let mut encoded_bytes = 0u64;
-    let mut sample_start = Instant::now();
     let mut heartbeat_ms = None;
     let mut heartbeat_at = Instant::now();
     let mut heartbeat_sent = Instant::now();
@@ -837,15 +835,6 @@ pub(crate) async fn run_stream(
                     stats.dropped(1);
                     continue;
                 }
-                encoded_bytes += frame.data.len() as u64;
-                let elapsed = sample_start.elapsed();
-                if elapsed >= Duration::from_secs(10) {
-                    log::debug!("go live encoder: max {} target {} encoded {:.0} kbps",
-                        video.as_ref().map_or(0, |v| v.settings.bit_rate() / 1000),
-                        rate.target / 1000, encoded_bytes as f64 * 0.008 / elapsed.as_secs_f64());
-                    sample_start = Instant::now();
-                    encoded_bytes = 0;
-                }
                 let normalized = crate::video_sps::normalize(&frame.data)?;
                 let encrypted = dave.session.encrypt(davey::MediaType::VIDEO, davey::Codec::H264, &normalized).map_err(|_| "DAVE H264 encryption failed")?;
                 let packets = crate::video::packetize(&encrypted, &mut sequence, frame.timestamp, video_ssrc)?;
@@ -866,9 +855,7 @@ pub(crate) async fn run_stream(
                 let Some(video) = video.as_mut() else { continue };
                 let before = std::mem::replace(&mut video.settings, settings);
                 // Starts at the new quality's rate, as a new stream does.
-                encoded_bytes = 0;
-                sample_start = Instant::now();
-                rate = crate::video::Rate::new(settings.bit_rate(), sample_start);
+                rate = crate::video::Rate::new(settings.bit_rate(), Instant::now());
                 video.bitrate.store(rate.target, Ordering::Release);
                 if settings.audio != before.audio {
                     share_audio = share_encoder(settings.audio)?;
