@@ -105,8 +105,9 @@ fn payload_text(op: u64, d: &Value) -> String {
 /// (see the 4003 close in `session`).
 const HEALTHY_SESSION: Duration = Duration::from_secs(60);
 
-/// How long opening the gateway's socket may take before RustCord tries
-/// again: a network that drops packets instead of refusing them would
+/// Total deadline for DNS through the HTTP upgrade. wreq exposes no
+/// intermediate progress here. Once upgraded, heartbeats govern liveness.
+/// A network that drops packets instead of refusing them would
 /// otherwise leave it at "Connecting…" for good.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
 
@@ -711,7 +712,11 @@ where
     // with the same user agent and origin as every REST request, and with
     // the headers in the browser's order, not a bare handshake that no
     // browser makes.
-    let client = match wreq::Client::builder().emulation(crate::fingerprint::browser_emulation()).build() {
+    let builder = wreq::Client::builder().emulation(crate::fingerprint::browser_emulation());
+    // Local test gateways must never send their fake login to a configured proxy.
+    #[cfg(test)]
+    let builder = builder.no_proxy();
+    let client = match builder.build() {
         Ok(c) => c,
         Err(e) => return SessionEnd::Reconnect(format!("couldn't connect: {e}")),
     };
