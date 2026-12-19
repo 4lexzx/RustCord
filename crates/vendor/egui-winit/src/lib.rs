@@ -329,12 +329,43 @@ impl State {
             }
 
             WindowEvent::Ime(ime) => {
-                apply_ime_event(
-                    &mut self.egui_input.events,
-                    &mut self.has_sent_ime_enabled,
-                    ime,
-                    cfg!(target_os = "linux"),
-                );
+                if cfg!(target_os = "linux") {
+                    linux_ime_event(&mut self.egui_input.events, &mut self.has_sent_ime_enabled, ime);
+                } else {
+                    // on Mac even Cmd-C is pressed during ime, a `c` is pushed to Preedit.
+                    // So no need to check is_mac_cmd.
+                    //
+                    // How winit produce `Ime::Enabled` and `Ime::Disabled` differs in MacOS
+                    // and Windows.
+                    //
+                    // - On Windows, before and after each Commit will produce an Enable/Disabled
+                    // event.
+                    // - On MacOS, only when user explicit enable/disable ime. No Disabled
+                    // after Commit.
+                    //
+                    // We use input_method_editor_started to manually insert CompositionStart
+                    // between Commits.
+                    match ime {
+                        winit::event::Ime::Enabled => {
+                            self.ime_event_enable();
+                        }
+                        winit::event::Ime::Preedit(text, Some(_cursor)) => {
+                            self.ime_event_enable();
+                            self.egui_input
+                                .events
+                                .push(egui::Event::Ime(egui::ImeEvent::Preedit(text.clone())));
+                        }
+                        winit::event::Ime::Commit(text) => {
+                            self.egui_input
+                                .events
+                                .push(egui::Event::Ime(egui::ImeEvent::Commit(text.clone())));
+                            self.ime_event_disable();
+                        }
+                        winit::event::Ime::Disabled | winit::event::Ime::Preedit(_, None) => {
+                            self.ime_event_disable();
+                        }
+                    };
+                }
 
                 EventResponse {
                     repaint: true,
@@ -1875,70 +1906,46 @@ mod profiling_scopes {
     pub(crate) use profile_scope;
 }
 
-/// Translate a `winit` IME event into `egui::Event::Ime` events.
-///
-/// On Linux (X11/Wayland), `winit` emits `Ime::Enabled` as soon as
-/// `set_ime_allowed(true)` is called and keeps it active while focused, which
-/// causes `egui::TextEdit` to ignore Backspace and arrow keys (egui#5008).
-/// Wayland dead keys and IME composition still arrive via `Preedit`/`Commit`,
-/// so on Linux we only enable `egui`'s IME state for a non-empty preedit or commit.
-fn apply_ime_event(
-    events: &mut Vec<egui::Event>,
-    has_sent_ime_enabled: &mut bool,
-    ime: &winit::event::Ime,
-    is_linux: bool,
-) {
-    let enable = |events: &mut Vec<egui::Event>, enabled: &mut bool| {
-        if !*enabled {
-            events.push(egui::Event::Ime(egui::ImeEvent::Enabled));
-            *enabled = true;
-        }
-    };
-    let disable = |events: &mut Vec<egui::Event>, enabled: &mut bool| {
-        events.push(egui::Event::Ime(egui::ImeEvent::Disabled));
-        *enabled = false;
-    };
+// Linux enables the input method for the whole focus session. Forwarding
+// that immediately would suppress navigation and Backspace (egui#5008).
+fn linux_ime_event(events: &mut Vec<egui::Event>, active: &mut bool, ime: &winit::event::Ime) {
+    use egui::{Event, ImeEvent};
+    use winit::event::Ime;
 
-    match ime {
-        winit::event::Ime::Enabled => {
-            if !is_linux {
-                enable(events, has_sent_ime_enabled);
-            }
+    let event = match ime {
+        Ime::Enabled => return,
+        // None hides the cursor, not the preedit itself.
+        Ime::Preedit(text, _) if !text.is_empty() => ImeEvent::Preedit(text.clone()),
+        // Enter also arrives as a key press. Never insert its control text.
+        Ime::Commit(text) if !text.is_empty()
+            && text.chars().all(|c| is_printable_char(c) && !c.is_control()) =>
+        {
+            ImeEvent::Commit(text.clone())
         }
-        winit::event::Ime::Preedit(text, Some(_cursor)) => {
-            if is_linux && text.is_empty() {
-                if *has_sent_ime_enabled {
-                    events.push(egui::Event::Ime(egui::ImeEvent::Preedit(String::new())));
-                    disable(events, has_sent_ime_enabled);
-                }
-            } else {
-                enable(events, has_sent_ime_enabled);
-                events.push(egui::Event::Ime(egui::ImeEvent::Preedit(text.clone())));
+        Ime::Disabled | Ime::Preedit(..) | Ime::Commit(_) => {
+            if *active {
+                // Disabled alone leaves the provisional text in the draft.
+                events.push(Event::Ime(ImeEvent::Preedit(String::new())));
+                events.push(Event::Ime(ImeEvent::Disabled));
+                *active = false;
             }
+            return;
         }
-        winit::event::Ime::Commit(text) => {
-            if is_linux {
-                enable(events, has_sent_ime_enabled);
-            }
-            events.push(egui::Event::Ime(egui::ImeEvent::Commit(text.clone())));
-            disable(events, has_sent_ime_enabled);
-        }
-        winit::event::Ime::Disabled | winit::event::Ime::Preedit(_, None) => {
-            if is_linux {
-                if *has_sent_ime_enabled {
-                    events.push(egui::Event::Ime(egui::ImeEvent::Preedit(String::new())));
-                    disable(events, has_sent_ime_enabled);
-                }
-            } else {
-                disable(events, has_sent_ime_enabled);
-            }
-        }
+    };
+    // Even a direct XIM commit needs egui to capture the current caret.
+    if !*active {
+        events.push(Event::Ime(ImeEvent::Enabled));
+    }
+    *active = matches!(event, ImeEvent::Preedit(_));
+    events.push(Event::Ime(event));
+    if !*active {
+        events.push(Event::Ime(ImeEvent::Disabled));
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::apply_ime_event;
+    use super::linux_ime_event;
     use egui::{Event, ImeEvent};
     use winit::event::Ime;
 
@@ -1947,9 +1954,9 @@ mod tests {
         let mut events = Vec::new();
         let mut enabled = false;
 
-        apply_ime_event(&mut events, &mut enabled, &Ime::Enabled, true);
-        apply_ime_event(&mut events, &mut enabled, &Ime::Preedit(String::new(), Some((0, 0))), true);
-        apply_ime_event(&mut events, &mut enabled, &Ime::Disabled, true);
+        linux_ime_event(&mut events, &mut enabled, &Ime::Enabled);
+        linux_ime_event(&mut events, &mut enabled, &Ime::Preedit(String::new(), Some((0, 0))));
+        linux_ime_event(&mut events, &mut enabled, &Ime::Disabled);
 
         assert!(!enabled);
         assert!(events.is_empty());
@@ -1960,9 +1967,9 @@ mod tests {
         let mut events = Vec::new();
         let mut enabled = false;
 
-        apply_ime_event(&mut events, &mut enabled, &Ime::Preedit("´".into(), Some((0, 2))), true);
-        apply_ime_event(&mut events, &mut enabled, &Ime::Preedit(String::new(), Some((0, 0))), true);
-        apply_ime_event(&mut events, &mut enabled, &Ime::Commit("é".into()), true);
+        linux_ime_event(&mut events, &mut enabled, &Ime::Preedit("´".into(), Some((0, 2))));
+        linux_ime_event(&mut events, &mut enabled, &Ime::Preedit(String::new(), Some((0, 0))));
+        linux_ime_event(&mut events, &mut enabled, &Ime::Commit("é".into()));
 
         assert!(!enabled);
         assert_eq!(
@@ -1984,9 +1991,9 @@ mod tests {
         let mut events = Vec::new();
         let mut enabled = false;
 
-        apply_ime_event(&mut events, &mut enabled, &Ime::Preedit("~".into(), Some((0, 1))), true);
-        apply_ime_event(&mut events, &mut enabled, &Ime::Commit("ã".into()), true);
-        apply_ime_event(&mut events, &mut enabled, &Ime::Preedit(String::new(), None), true);
+        linux_ime_event(&mut events, &mut enabled, &Ime::Preedit("~".into(), Some((0, 1))));
+        linux_ime_event(&mut events, &mut enabled, &Ime::Commit("ã".into()));
+        linux_ime_event(&mut events, &mut enabled, &Ime::Preedit(String::new(), None));
 
         assert!(!enabled);
         assert_eq!(
@@ -2001,11 +2008,40 @@ mod tests {
     }
 
     #[test]
+    fn cursorless_preedit_remains_visible_until_cancelled() {
+        for cancel in [Ime::Disabled, Ime::Preedit(String::new(), None), Ime::Commit(String::new())] {
+            let mut events = Vec::new();
+            let mut active = false;
+            linux_ime_event(&mut events, &mut active, &Ime::Preedit("中".into(), None));
+            assert!(active);
+            linux_ime_event(&mut events, &mut active, &cancel);
+            assert!(!active);
+            assert_eq!(events, [
+                Event::Ime(ImeEvent::Enabled),
+                Event::Ime(ImeEvent::Preedit("中".into())),
+                Event::Ime(ImeEvent::Preedit(String::new())),
+                Event::Ime(ImeEvent::Disabled),
+            ]);
+        }
+    }
+
+    #[test]
+    fn direct_control_commits_leave_keyboard_handling_alone() {
+        let mut events = Vec::new();
+        let mut active = false;
+        for text in ["", "\n", "\r", "\r\n", "\t", "\0", "a\n", "\u{85}", "\u{e000}"] {
+            linux_ime_event(&mut events, &mut active, &Ime::Commit(text.into()));
+            assert!(!active);
+            assert!(events.is_empty());
+        }
+    }
+
+    #[test]
     fn linux_direct_commit_without_preedit() {
         let mut events = Vec::new();
         let mut enabled = false;
 
-        apply_ime_event(&mut events, &mut enabled, &Ime::Commit("ç".into()), true);
+        linux_ime_event(&mut events, &mut enabled, &Ime::Commit("ç".into()));
 
         assert!(!enabled);
         assert_eq!(
@@ -2023,8 +2059,8 @@ mod tests {
         let mut events = Vec::new();
         let mut enabled = false;
 
-        apply_ime_event(&mut events, &mut enabled, &Ime::Preedit("`".into(), Some((0, 1))), true);
-        apply_ime_event(&mut events, &mut enabled, &Ime::Preedit(String::new(), None), true);
+        linux_ime_event(&mut events, &mut enabled, &Ime::Preedit("`".into(), Some((0, 1))));
+        linux_ime_event(&mut events, &mut enabled, &Ime::Preedit(String::new(), None));
 
         assert!(!enabled);
         assert_eq!(
@@ -2046,9 +2082,7 @@ mod tests {
         let mut ime_enabled = false;
 
         let run_frame = |text: &mut String, events: Vec<Event>| {
-            let mut raw = egui::RawInput::default();
-            raw.focused = true;
-            raw.events = events;
+            let raw = egui::RawInput { focused: true, events, ..Default::default() };
             let _ = ctx.run(raw, |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| {
                     let resp = ui.add(egui::TextEdit::singleline(text).id(id));
@@ -2064,7 +2098,7 @@ mod tests {
 
         // Wayland/X11 sends Ime::Enabled on focus; normal typing and Backspace must still work.
         let mut events = Vec::new();
-        apply_ime_event(&mut events, &mut ime_enabled, &Ime::Enabled, true);
+        linux_ime_event(&mut events, &mut ime_enabled, &Ime::Enabled);
         events.push(Event::Text("ab".into()));
         events.push(Event::Key {
             key: egui::Key::Backspace,
@@ -2084,33 +2118,41 @@ mod tests {
             repeat: false,
             modifiers: egui::Modifiers::NONE,
         }];
-        apply_ime_event(&mut events, &mut ime_enabled, &Ime::Preedit("´".into(), Some((0, 2))), true);
+        linux_ime_event(&mut events, &mut ime_enabled, &Ime::Preedit("´".into(), Some((0, 2))));
         run_frame(&mut text, events);
         assert_eq!(text, "´");
 
         let mut events = Vec::new();
-        apply_ime_event(&mut events, &mut ime_enabled, &Ime::Preedit(String::new(), Some((0, 0))), true);
-        apply_ime_event(&mut events, &mut ime_enabled, &Ime::Commit("é".into()), true);
+        linux_ime_event(&mut events, &mut ime_enabled, &Ime::Preedit(String::new(), Some((0, 0))));
+        linux_ime_event(&mut events, &mut ime_enabled, &Ime::Commit("é".into()));
         run_frame(&mut text, events);
         assert_eq!(text, "é");
 
         // Type " não" using tilde dead key (~ + a -> ã) where Commit arrives before Preedit("", None).
         let mut events = vec![Event::Text(" n".into())];
-        apply_ime_event(&mut events, &mut ime_enabled, &Ime::Preedit("~".into(), Some((0, 1))), true);
-        apply_ime_event(&mut events, &mut ime_enabled, &Ime::Commit("ã".into()), true);
-        apply_ime_event(&mut events, &mut ime_enabled, &Ime::Preedit(String::new(), None), true);
+        linux_ime_event(&mut events, &mut ime_enabled, &Ime::Preedit("~".into(), Some((0, 1))));
+        linux_ime_event(&mut events, &mut ime_enabled, &Ime::Commit("ã".into()));
+        linux_ime_event(&mut events, &mut ime_enabled, &Ime::Preedit(String::new(), None));
         events.push(Event::Text("o".into()));
         run_frame(&mut text, events);
         assert_eq!(text, "é não");
 
         // Type " peça" with direct Commit("ç") and grave accent " à" (Preedit("`") -> Commit("à")).
         let mut events = vec![Event::Text(" pe".into())];
-        apply_ime_event(&mut events, &mut ime_enabled, &Ime::Commit("ç".into()), true);
+        linux_ime_event(&mut events, &mut ime_enabled, &Ime::Commit("ç".into()));
         events.push(Event::Text("a ".into()));
-        apply_ime_event(&mut events, &mut ime_enabled, &Ime::Preedit("`".into(), Some((0, 1))), true);
-        apply_ime_event(&mut events, &mut ime_enabled, &Ime::Commit("à".into()), true);
+        linux_ime_event(&mut events, &mut ime_enabled, &Ime::Preedit("`".into(), Some((0, 1))));
+        linux_ime_event(&mut events, &mut ime_enabled, &Ime::Commit("à".into()));
         run_frame(&mut text, events);
         assert_eq!(text, "é não peça à");
+
+        // Turkish IBus, Brazilian ABNT2 and XWayland XIM can commit without a preedit.
+        let mut events = Vec::new();
+        for text in ["ğ", "İş", "ç", "ã", "ê", "你好"] {
+            linux_ime_event(&mut events, &mut ime_enabled, &Ime::Commit(text.into()));
+        }
+        run_frame(&mut text, events);
+        assert_eq!(text, "é não peça àğİşçãê你好");
 
         // Backspace still deletes the last character after IME commits.
         run_frame(
@@ -2123,6 +2165,6 @@ mod tests {
                 modifiers: egui::Modifiers::NONE,
             }],
         );
-        assert_eq!(text, "é não peça ");
+        assert_eq!(text, "é não peça àğİşçãê你");
     }
 }
