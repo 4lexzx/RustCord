@@ -156,10 +156,25 @@ const SHOW: &[u8] = b"show\n";
 pub fn ask_other_to_show() -> bool {
     let uid = unsafe { libc::getuid() };
     let Ok(name) = SocketAddr::from_abstract_name(format!("rustcord-{uid}")) else { return false };
-    let Ok(mut stream) = UnixStream::connect_addr(&name) else { return false };
-    let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
+    ask_to_show(&name, uid, Duration::from_secs(3))
+}
+
+fn ask_to_show(name: &SocketAddr, uid: u32, timeout: Duration) -> bool {
+    let Ok(mut stream) = UnixStream::connect_addr(name) else { return false };
+    // Abstract names are global. Only this user's instance can take over.
+    if peer_uid(&stream) != Some(uid) {
+        return false;
+    }
+    if stream.set_read_timeout(Some(timeout)).is_err() || stream.write_all(SHOW).is_err() {
+        return true;
+    }
     let mut reply = [0; 2];
-    stream.write_all(SHOW).is_ok() && stream.read_exact(&mut reply).is_ok() && reply == *b"ok"
+    match stream.read_exact(&mut reply) {
+        Ok(()) => reply == *b"ok",
+        // Older versions read the word and close without replying. A busy
+        // listener may still handle it later, so never replace on timeout.
+        Err(e) => !matches!(e.kind(), std::io::ErrorKind::UnexpectedEof | std::io::ErrorKind::ConnectionReset),
+    }
 }
 
 /// Replace an older instance when explicitly restarting or when it cannot
@@ -193,8 +208,9 @@ pub fn replace_running() {
             return;
         }
     };
+    let can_show = crate::app::single_instance();
     let spawned = std::thread::Builder::new().name("rustcord-instance".into()).spawn(move || loop {
-        let quit = wait_for_request(&listener, uid);
+        let quit = wait_for_request(&listener, uid, can_show);
         if quit {
             log::info!("RustCord was launched again: closing this one");
             QUIT_ASKED.store(true, Ordering::Relaxed);
@@ -229,7 +245,9 @@ pub fn show_asked() -> bool {
 
 /// Ask the RustCord listening on `name` to quit. `false` when none is.
 fn ask_to_quit(name: &SocketAddr) -> bool {
-    UnixStream::connect_addr(name).and_then(|mut running| running.write_all(QUIT)).is_ok()
+    let Ok(mut running) = UnixStream::connect_addr(name) else { return false };
+    // SAFETY: getuid has no preconditions.
+    peer_uid(&running) == Some(unsafe { libc::getuid() }) && running.write_all(QUIT).is_ok()
 }
 
 /// Listen on `name` once it's free, waiting up to `wait` for the RustCord
@@ -247,7 +265,7 @@ fn take(name: &SocketAddr, wait: Duration) -> std::io::Result<UnixListener> {
 }
 
 /// Wait for a quit or show request from this user; ignore other users.
-fn wait_for_request(listener: &UnixListener, uid: u32) -> bool {
+fn wait_for_request(listener: &UnixListener, uid: u32, can_show: bool) -> bool {
     loop {
         let mut stream = match listener.accept() {
             Ok((stream, _)) => stream,
@@ -264,7 +282,9 @@ fn wait_for_request(listener: &UnixListener, uid: u32) -> bool {
         let mut word = [0; QUIT.len()];
         if stream.read_exact(&mut word).is_ok() {
             if word[..] == *QUIT { return true; }
-            if word[..] == *SHOW && crate::app::single_instance() && stream.write_all(b"ok").is_ok() {
+            if word[..] == *SHOW && can_show {
+                // A slow launch may have stopped waiting for the acknowledgement.
+                let _ = stream.write_all(b"ok");
                 return false;
             }
         }
@@ -303,6 +323,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn show_requires_the_same_user_and_preserves_a_slow_instance() {
+        let name = SocketAddr::from_abstract_name(format!("rustcord-show-{}", std::process::id())).unwrap();
+        // SAFETY: getuid has no preconditions.
+        let uid = unsafe { libc::getuid() };
+        let wait = Duration::from_secs(2);
+        assert!(!ask_to_show(&name, uid, wait));
+        let listener = take(&name, Duration::ZERO).unwrap();
+        assert!(!ask_to_show(&name, uid.wrapping_add(1), wait));
+        let (mut foreign, _) = listener.accept().unwrap();
+        assert_eq!(foreign.read(&mut [0]).unwrap(), 0);
+        // Leave the request queued until after the client times out.
+        assert!(ask_to_show(&name, uid, Duration::from_millis(20)));
+        assert!(!wait_for_request(&listener, uid, true));
+        let server = std::thread::spawn(move || {
+            assert!(!wait_for_request(&listener, uid, true));
+            let (mut old, _) = listener.accept().unwrap();
+            let mut word = [0; SHOW.len()];
+            old.read_exact(&mut word).unwrap();
+            assert_eq!(&word[..], SHOW);
+        });
+        assert!(ask_to_show(&name, uid, wait));
+        assert!(!ask_to_show(&name, uid, wait));
+        server.join().unwrap();
+    }
+
+    #[test]
     fn a_launch_asks_the_running_one_to_quit_and_takes_over() {
         let name = SocketAddr::from_abstract_name(format!("rustcord-test-{}", std::process::id())).unwrap();
         // SAFETY: as in `replace_running`.
@@ -313,7 +359,7 @@ mod tests {
         // The name is held while it runs.
         assert!(take(&name, Duration::from_millis(100)).is_err());
         let answered = std::thread::spawn(move || {
-            assert!(wait_for_request(&running, uid));
+            assert!(wait_for_request(&running, uid, true));
             // Exiting lets go of the name.
             drop(running);
         });
