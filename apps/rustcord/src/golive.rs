@@ -1141,7 +1141,11 @@ impl RustCord {
             return area;
         }
         let Some(focused) = self.focused_watch().map(|w| w.streamer) else { return area };
-        let (stage, strip_rect) = self.call_member_strip(ui, area);
+        let (stage, strip_rect, button) = self.call_member_strip(area);
+        if !stage.is_positive() {
+            self.member_strip_button(ui, button);
+            return strip_rect;
+        }
         let cell = self.paint_stream(ui, t, stage, focused, self.watching.len() > 1);
         self.golive_ui.stream_shown_pass = ctx.cumulative_pass_nr();
         if cell.double_clicked {
@@ -1156,6 +1160,7 @@ impl RustCord {
         if cell.toggle_mute {
             self.toggle_watch_mute(focused);
         }
+        self.member_strip_button(ui, button);
         strip_rect
     }
 
