@@ -112,6 +112,12 @@ pub struct Watching {
     pub fullscreen: bool,
     /// Who else is watching (STREAM_CREATE / STREAM_UPDATE `viewer_ids`).
     pub viewers: Vec<Id>,
+    /// Discord's "Stream Zoom" (1-3) and "Fit stream to container" (fill the
+    /// tile, cropping), for this time you watch it.
+    pub zoom: f32,
+    pub cover: bool,
+    /// Where a zoomed picture was dragged to (from its centre, in points).
+    pub pan: egui::Vec2,
 }
 
 impl Watching {
@@ -169,11 +175,37 @@ pub struct GoLiveUi {
     /// Discord's grid view: no stage, every tile the same size, the streams
     /// you watch playing in theirs.
     pub stream_grid: bool,
+    /// Your own stream on the stage (its tile clicked, as in Discord). It
+    /// shares the stage, and its full screen, with a focused camera.
+    pub own_stage: bool,
     /// Go Live waits for the desktop's own screen picker.
     pub picking: Option<Picking>,
+    /// Toggle Screen Share looks for the window of the game you're playing:
+    /// the call it was pressed in (its `VoiceSession::gen`), and the answer.
+    pub game_window: Option<(u64, std::sync::mpsc::Receiver<Option<voice::ScreenSource>>)>,
     /// The call's "Show New Message Previews".
     pub message_previews: MessagePreviews,
+    /// The pass (`cumulative_pass_nr`) in which the call last showed a stream you
+    /// watch; in any other the focused one plays in the picture-in-picture window.
+    pub stream_shown_pass: u64,
+    /// The picture-in-picture window's corner, and how far a drag has moved it.
+    pub pip_corner: PipCorner,
+    pub pip_drag: Option<egui::Vec2>,
 }
+
+/// Where the picture-in-picture window sits: a corner of the app, as in Discord
+/// (bottom right until it's dragged elsewhere).
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub enum PipCorner {
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    #[default]
+    BottomRight,
+}
+
+/// The picture-in-picture window's width (16:9).
+const PIP_WIDTH: f32 = 320.0;
 
 /// Go Live while the desktop's screen picker is open (Linux): Discord hears of the stream
 /// only once something is chosen, so cancelling the picker leaves nothing behind. Dropping
@@ -295,6 +327,43 @@ pub(crate) fn upload(ctx: &egui::Context, slot: &mut Option<egui::TextureHandle>
         Some(t) => t.set(img, egui::TextureOptions::LINEAR),
         None => *slot = Some(ctx.load_texture(name, img, egui::TextureOptions::LINEAR)),
     }
+}
+
+/// A watched stream's picture in `rect`: fitted (or filling it, `cover`),
+/// zoomed about its centre and moved by `pan`. Returns the part of `rect` it
+/// covers and the part of the frame (UV) shown there.
+pub(crate) fn stream_view(rect: Rect, w: f32, h: f32, cover: bool, zoom: f32, pan: egui::Vec2) -> (Rect, Rect) {
+    let (sx, sy) = (rect.width() / w.max(1.0), rect.height() / h.max(1.0));
+    let scale = if cover { sx.max(sy) } else { sx.min(sy) } * zoom;
+    let big = Rect::from_center_size(rect.center() + pan, vec2(w * scale, h * scale));
+    let shown = big.intersect(rect);
+    let at = |p: egui::Pos2| pos2((p.x - big.left()) / big.width().max(1.0), (p.y - big.top()) / big.height().max(1.0));
+    (shown, Rect::from_min_max(at(shown.min), at(shown.max)))
+}
+
+/// How far a zoomed picture may be dragged: until its edge meets the tile's
+/// (not at all along a side where it doesn't reach the tile).
+pub(crate) fn clamp_pan(rect: Rect, w: f32, h: f32, cover: bool, zoom: f32, pan: egui::Vec2) -> egui::Vec2 {
+    let (sx, sy) = (rect.width() / w.max(1.0), rect.height() / h.max(1.0));
+    let scale = if cover { sx.max(sy) } else { sx.min(sy) } * zoom;
+    let room = ((vec2(w * scale, h * scale) - rect.size()) / 2.0).max(egui::Vec2::ZERO);
+    pan.clamp(-room, room)
+}
+
+#[test]
+fn a_stream_zooms_fills_and_pans_inside_its_tile() {
+    let tile = Rect::from_min_size(pos2(0.0, 0.0), vec2(200.0, 200.0));
+    // Fitted: a 2:1 picture is letterboxed, the whole frame shown.
+    let (r, uv) = stream_view(tile, 200.0, 100.0, false, 1.0, egui::Vec2::ZERO);
+    assert_eq!((r.height(), uv), (100.0, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0))));
+    // Filling the tile: the middle half of it, top to bottom.
+    let (r, uv) = stream_view(tile, 200.0, 100.0, true, 1.0, egui::Vec2::ZERO);
+    assert_eq!((r, uv.min.x, uv.max.x), (tile, 0.25, 0.75));
+    // Zoomed 2x and dragged right as far as it goes: its left edge meets the tile's.
+    let pan = clamp_pan(tile, 200.0, 100.0, false, 2.0, vec2(500.0, 50.0));
+    assert_eq!(pan, vec2(100.0, 0.0));
+    let (_, uv) = stream_view(tile, 200.0, 100.0, false, 2.0, pan);
+    assert_eq!((uv.min.x, uv.max.x), (0.0, 0.5));
 }
 
 /// `inner` fitted into `outer` keeping its aspect ratio, centred.
@@ -442,6 +511,65 @@ impl RustCord {
         });
     }
 
+    /// Custom Keybinds' Toggle Screen Share (Discord's TOGGLE_GO_LIVE_STREAMING):
+    /// stops your stream; otherwise, in a call you can stream in, streams the
+    /// game RustCord sees you playing, with your last Go Live settings. Like
+    /// Discord's, it starts nothing while no game is recognised.
+    pub fn toggle_screen_share_key(&mut self) {
+        if self.go_live.is_some() {
+            self.stop_go_live();
+            return;
+        }
+        // (A search left from an earlier call doesn't hold this one up.)
+        let searching = |gen: u64| self.golive_ui.game_window.as_ref().is_some_and(|(g, _)| *g == gen);
+        let Some(gen) = self.voice.as_ref().filter(|v| self.can_go_live() && !searching(v.gen)).map(|v| v.gen) else { return };
+        let Some(pid) = self.games.playing.as_ref().map(|p| p.pid) else {
+            log::info!("go live: Toggle Screen Share pressed, but no game is recognised");
+            return;
+        };
+        let (tx, rx) = std::sync::mpsc::channel();
+        let ctx = self.ctx.clone();
+        // Listing the windows takes a moment: off the UI thread.
+        let spawned = std::thread::Builder::new().name("rustcord-game-window".into()).spawn(move || {
+            let found = voice::screen_sources().ok().and_then(|list| list.into_iter().find(|s| s.is_window && crate::games::window_pid(&s.id) == Some(pid)));
+            let _ = tx.send(found);
+            ctx.request_repaint();
+        });
+        if spawned.is_ok() {
+            self.golive_ui.game_window = Some((gen, rx));
+        }
+    }
+
+    /// Toggle Screen Share's search answered: stream the game's window if
+    /// you're still in the same call (not one joined since) and not live yet.
+    fn game_window_found(&mut self) {
+        let Some(answer) = self.golive_ui.game_window.as_ref().and_then(|(_, rx)| match rx.try_recv() {
+            Ok(answer) => Some(answer),
+            Err(std::sync::mpsc::TryRecvError::Empty) => None,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => Some(None),
+        }) else {
+            return;
+        };
+        let Some((gen, _)) = self.golive_ui.game_window.take() else { return };
+        let Some(source) = answer else {
+            log::info!("go live: the game you're playing has no window to stream");
+            return;
+        };
+        if !self.can_go_live() || self.voice.as_ref().is_none_or(|v| v.gen != gen) {
+            return;
+        }
+        // The Go Live window's settings as it would open with them.
+        let (premium, tier) = (self.stream_premium(), self.voice_guild_tier());
+        let prefs = &self.voice_ui.prefs;
+        let preset = if matches!(prefs.stream_preset, PRESET_GAMING | PRESET_SCREENSHARE | PRESET_CUSTOM) { prefs.stream_preset } else { PRESET_GAMING };
+        let (height, fps) = (prefs.stream_resolution, prefs.stream_fps);
+        let custom_ok = matches!(height, 0 | 720 | 1080 | 1440) && matches!(fps, 15 | 30 | 60) && stream_quality_allowed(premium, tier, height, fps);
+        let custom = if custom_ok { voice::StreamQuality { max_height: height, fps } } else { voice::StreamQuality { max_height: 720, fps: 30 } };
+        let audio = !prefs.mute_stream_audio;
+        log::info!("go live: Toggle Screen Share streams the game's window");
+        self.share_source(source, preset_quality(preset, premium, tier, custom), audio);
+    }
+
     /// Go Live with `source`, or switch the stream that's running to it. Where the desktop
     /// picks the screen or window itself, its picker comes first, as in Discord: the stream
     /// starts or changes once something is chosen.
@@ -510,7 +638,14 @@ impl RustCord {
         };
         let key = stream_key(guild, channel, me);
         log::info!("go live: requesting {key}");
-        self.backend.send(Command::StreamCreate { guild, channel });
+        // As web: the stream asks for the call's own region (a server channel's Region
+        // Override, a DM call's region); the backend falls back to the closest measured.
+        let region = match guild {
+            Some(_) => self.store.channels.get(&channel).and_then(|c| c.rtc_region.clone()),
+            None => self.calls.get(&channel).and_then(|c| c.region.clone()),
+        };
+        self.backend.send(Command::StreamCreate { guild, channel, region });
+        self.golive_ui.own_stage = false;
         self.go_live = Some(GoLive {
             key,
             channel,
@@ -582,11 +717,21 @@ impl RustCord {
             self.toast(crate::i18n::tr("Join the voice channel to watch."), true);
             return;
         };
+        let me = self.store.me_id();
+        // Watching our own stream would send op 20 for the stream being sent.
+        // Use the local preview instead, without opening or deleting a watch.
+        if me == Some(streamer) {
+            if self.go_live.as_ref().is_some_and(|g| g.channel == channel) {
+                self.golive_ui.own_stage = true;
+                self.golive_ui.stream_grid = true;
+                self.camera.focused = None;
+            }
+            return;
+        }
         if self.watching.iter().any(|w| w.streamer == streamer) {
             self.focus_stream(Some(streamer));
             return;
         }
-        let me = self.store.me_id();
         let live = self.store.voice.get(&channel).map_or(0, |users| {
             users.iter().filter(|u| Some(**u) != me && self.store.voice_flags_in(channel, **u).streaming).count()
         });
@@ -619,6 +764,9 @@ impl RustCord {
             muted: self.voice_ui.prefs.stream_mutes.contains(&streamer.0),
             fullscreen: false,
             viewers: Vec::new(),
+            zoom: 1.0,
+            cover: false,
+            pan: egui::Vec2::ZERO,
         });
         if !multiple {
             self.focus_stream(Some(streamer));
@@ -665,6 +813,7 @@ impl RustCord {
         self.stop_watching();
         self.share_picker = None;
         self.golive_ui.picking = None;
+        self.golive_ui.game_window = None;
     }
 
     // ---- gateway ------------------------------------------------------------------
@@ -860,6 +1009,7 @@ impl RustCord {
             self.golive_ui.picking = None;
         }
         self.picked();
+        self.game_window_found();
         let now = Instant::now();
         if self.go_live.as_ref().is_some_and(|g| !g.connected && now >= g.requested_at + SETUP_TIMEOUT) {
             self.stop_go_live();
@@ -962,6 +1112,18 @@ impl RustCord {
             self.golive_ui.focused = streamer;
             // The stage holds one picture: the stream takes it from a camera.
             self.camera.focused = None;
+            self.golive_ui.own_stage = false;
+        }
+    }
+
+    /// Your own stream onto the stage, big (clicking its tile, as in Discord),
+    /// or back off it. Double-click it there for full screen.
+    pub fn focus_own_stream(&mut self) {
+        self.golive_ui.own_stage = !self.golive_ui.own_stage && self.go_live.is_some();
+        if self.golive_ui.own_stage {
+            // The stage holds one picture; a stream you watch plays on in its tile.
+            self.camera.focused = None;
+            self.golive_ui.stream_grid = true;
         }
     }
 
@@ -980,6 +1142,7 @@ impl RustCord {
         let strip = 118.0_f32.min(area.height() * 0.24);
         let stage = Rect::from_min_max(area.min, pos2(area.right(), area.bottom() - strip - 12.0));
         let cell = self.paint_stream(ui, t, stage, focused, self.watching.len() > 1);
+        self.golive_ui.stream_shown_pass = ctx.cumulative_pass_nr();
         if cell.double_clicked {
             self.toggle_watch_fullscreen(focused);
         }
@@ -1003,17 +1166,33 @@ impl RustCord {
         let mut out = StreamCell::default();
         let Some(w) = self.watching.iter().find(|w| w.streamer == streamer) else { return out };
         let (connected, size, tex, channel, muted) = (w.connected, w.size, w.frame.clone(), w.channel, w.muted);
+        let (zoom, cover, mut pan) = (w.zoom, w.cover, w.pan);
         let stats = w.handle.as_ref().map(|h| h.stats()).unwrap_or_default();
-        let resp = ui.interact(rect, egui::Id::new(("watch_video", streamer.0)), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
+        // Zoomed in, the picture can be dragged about (Discord's repositioning).
+        let sense = if zoom > 1.0 { Sense::click_and_drag() } else { Sense::click() };
+        let resp = ui.interact(rect, egui::Id::new(("watch_video", streamer.0)), sense);
+        let cursor = match (zoom > 1.0, resp.dragged()) {
+            (true, true) => CursorIcon::Grabbing,
+            (true, false) => CursorIcon::Grab,
+            _ => CursorIcon::PointingHand,
+        };
+        let resp = resp.on_hover_cursor(cursor);
+        if resp.dragged() {
+            pan += resp.drag_delta();
+        }
+        pan = clamp_pan(rect, size.0 as f32, size.1 as f32, cover, zoom, pan);
+        if let Some(w) = self.watching.iter_mut().find(|w| w.streamer == streamer) {
+            w.pan = pan;
+        }
         let hovered = ui.rect_contains_pointer(rect);
         let p = ui.painter_at(rect.expand(3.0));
         p.rect_filled(rect, 12.0, Color32::BLACK);
-        let video = fit(rect, size.0 as f32, size.1 as f32);
+        let (video, uv) = stream_view(rect, size.0 as f32, size.1 as f32, cover, zoom, pan);
         let small = rect.width() < 320.0;
         match &tex {
             Some(tex) => {
                 // Drawn at its own size when it fits (1:1 pixels are sharpest).
-                egui::Image::new((tex.id(), video.size())).rounding(Rounding::same(8.0)).paint_at(ui, video);
+                egui::Image::new((tex.id(), video.size())).uv(uv).rounding(Rounding::same(8.0)).paint_at(ui, video);
             }
             None => {
                 let text = if connected { "Waiting for the first frame…" } else { "Connecting to the stream…" };
@@ -1052,7 +1231,7 @@ impl RustCord {
         if several {
             // Whose stream it is, bottom-left.
             let gid = self.store.channels.get(&channel).and_then(|c| c.guild_id);
-            let name = self.store.nick_in(gid, Some(channel), streamer).or_else(|| self.store.users.get(&streamer).map(|u| u.display_name().to_string())).unwrap_or_default();
+            let name = self.store.nick_in(gid, Some(channel), streamer).or_else(|| self.store.users.get(&streamer).map(|u| crate::streamer::name(u).into_owned())).unwrap_or_default();
             let g = p.layout_no_wrap(name, bold_font(12.5), Color32::WHITE);
             let label = Rect::from_min_size(pos2(rect.left() + 8.0, rect.bottom() - 8.0 - 22.0), vec2(g.size().x + 16.0, 22.0));
             p.rect_filled(label, 6.0, Color32::from_black_alpha(170));
@@ -1129,15 +1308,11 @@ impl RustCord {
         self.voice_ui.changed();
     }
 
-    /// Whether the user panel's Share Your Screen lists the streams you watch
-    /// (Discord's "Stop Watching — name"): any, unless the only one is on the stage.
+    /// Whether Share Your Screen lists the streams you watch (Discord's "Stop
+    /// Watching — name"): whenever there are any. (The call's red button stays
+    /// Disconnect while you watch, as in Discord.)
     pub fn offers_stop_watching(&self) -> bool {
-        let staged = (!self.golive_ui.stream_grid).then(|| self.focused_watch().map(|w| w.streamer)).flatten();
-        match self.watching.as_slice() {
-            [] => false,
-            [only] => staged != Some(only.streamer),
-            _ => true,
-        }
+        !self.watching.is_empty()
     }
 
     /// Those rows: each stream you watch, with whose it is.
@@ -1149,7 +1324,7 @@ impl RustCord {
             .iter()
             .map(|w| {
                 let gid = self.store.channels.get(&w.channel).and_then(|c| c.guild_id);
-                let name = self.store.nick_in(gid, Some(w.channel), w.streamer).or_else(|| self.store.users.get(&w.streamer).map(|u| u.display_name().to_string())).unwrap_or_default();
+                let name = self.store.nick_in(gid, Some(w.channel), w.streamer).or_else(|| self.store.users.get(&w.streamer).map(|u| crate::streamer::name(u).into_owned())).unwrap_or_default();
                 (w.streamer, name)
             })
             .collect()
@@ -1166,8 +1341,105 @@ impl RustCord {
     }
 
     /// Whether `streamer`'s stream is the one shown full screen.
+    /// Stream Zoom (1-3) and Fit stream to container, while you watch it.
+    pub fn watch_view(&self, streamer: Id) -> Option<(f32, bool)> {
+        self.watching.iter().find(|w| w.streamer == streamer).map(|w| (w.zoom, w.cover))
+    }
+
+    pub fn set_watch_view(&mut self, streamer: Id, zoom: f32, cover: bool) {
+        if let Some(w) = self.watching.iter_mut().find(|w| w.streamer == streamer) {
+            (w.zoom, w.cover) = (zoom.clamp(1.0, 3.0), cover);
+            if w.zoom <= 1.0 {
+                w.pan = egui::Vec2::ZERO;
+            }
+        }
+    }
+
     pub fn watch_is_fullscreen(&self, streamer: Id) -> bool {
         self.watching.iter().any(|w| w.streamer == streamer && w.fullscreen)
+    }
+
+    /// Discord's picture-in-picture: while the call isn't on screen (another
+    /// channel, a server's page…), the focused stream keeps playing in a small
+    /// window in a corner of the app. Click it to go back to the call, drag it to
+    /// another corner, right-click for the stream's menu (Stop Watching is there).
+    pub fn watching_pip_ui(&mut self, ctx: &egui::Context) {
+        if self.golive_ui.stream_shown_pass == ctx.cumulative_pass_nr() || self.watching.iter().any(|w| w.fullscreen) {
+            return;
+        }
+        let Some(streamer) = self.focused_watch().map(|w| w.streamer) else { return };
+        self.refresh_frames(ctx);
+        let Some(w) = self.watching.iter().find(|w| w.streamer == streamer) else { return };
+        let (tex, size, channel) = (w.frame.clone(), w.size, w.channel);
+        let screen = ctx.screen_rect();
+        let pip = vec2(PIP_WIDTH.min(screen.width() * 0.4), PIP_WIDTH.min(screen.width() * 0.4) * 9.0 / 16.0);
+        // Clear of the title bar above and the message box below.
+        let (left, right) = (screen.left() + 16.0, screen.right() - 16.0 - pip.x);
+        let (top, bottom) = (screen.top() + 48.0, screen.bottom() - 80.0 - pip.y);
+        let corner = match self.golive_ui.pip_corner {
+            PipCorner::TopLeft => pos2(left, top),
+            PipCorner::TopRight => pos2(right, top),
+            PipCorner::BottomLeft => pos2(left, bottom),
+            PipCorner::BottomRight => pos2(right, bottom),
+        };
+        let at = corner + self.golive_ui.pip_drag.unwrap_or(egui::Vec2::ZERO);
+        let gid = self.store.channels.get(&channel).and_then(|c| c.guild_id);
+        let name = self.store.nick_in(gid, Some(channel), streamer).or_else(|| self.store.users.get(&streamer).map(|u| u.display_name().to_string())).unwrap_or_default();
+        let (mut open, mut menu_at, mut drag, mut dropped) = (false, None, None, false);
+        egui::Area::new(egui::Id::new("watch_pip")).order(Order::Middle).movable(false).fixed_pos(at).show(ctx, |ui| {
+            let (rect, resp) = ui.allocate_exact_size(pip, Sense::click_and_drag());
+            let cursor = if resp.dragged() { CursorIcon::Grabbing } else { CursorIcon::PointingHand };
+            let resp = resp.on_hover_cursor(cursor);
+            let p = ui.painter();
+            p.rect_filled(rect.translate(vec2(0.0, 4.0)).expand(2.0), 10.0, Color32::from_black_alpha(90));
+            p.rect_filled(rect, 8.0, Color32::BLACK);
+            match &tex {
+                Some(tex) => {
+                    let scale = (rect.width() / size.0.max(1) as f32).min(rect.height() / size.1.max(1) as f32);
+                    let video = Rect::from_center_size(rect.center(), vec2(size.0 as f32, size.1 as f32) * scale);
+                    egui::Image::new((tex.id(), video.size())).rounding(Rounding::same(8.0)).paint_at(ui, video);
+                }
+                None => {
+                    p.text(rect.center(), Align2::CENTER_CENTER, SCREEN, icon_font(24.0), Color32::from_gray(140));
+                }
+            }
+            paint_live(p, pos2(rect.left() + 8.0, rect.top() + 16.0), 10.0);
+            if resp.hovered() || resp.dragged() {
+                p.rect_stroke(rect, 8.0, Stroke::new(1.0_f32, crate::style::rgba(255, 255, 255, 60)));
+                let g = p.layout_no_wrap(name, bold_font(12.0), Color32::WHITE);
+                let label = Rect::from_min_size(pos2(rect.left() + 8.0, rect.bottom() - 8.0 - 20.0), vec2(g.size().x + 14.0, 20.0));
+                p.rect_filled(label, 6.0, Color32::from_black_alpha(170));
+                p.galley(pos2(label.left() + 7.0, label.center().y - g.size().y / 2.0), g, Color32::WHITE);
+            }
+            if resp.dragged() {
+                drag = Some(resp.drag_delta());
+            }
+            dropped = resp.drag_stopped();
+            open = resp.clicked();
+            if resp.secondary_clicked() {
+                menu_at = resp.interact_pointer_pos();
+            }
+        });
+        if let Some(delta) = drag {
+            self.golive_ui.pip_drag = Some(self.golive_ui.pip_drag.unwrap_or(egui::Vec2::ZERO) + delta);
+        }
+        if dropped {
+            // Into the corner nearest to where it was let go.
+            let centre = at + pip / 2.0;
+            self.golive_ui.pip_corner = match (centre.x < screen.center().x, centre.y < screen.center().y) {
+                (true, true) => PipCorner::TopLeft,
+                (false, true) => PipCorner::TopRight,
+                (true, false) => PipCorner::BottomLeft,
+                (false, false) => PipCorner::BottomRight,
+            };
+            self.golive_ui.pip_drag = None;
+        }
+        if let Some(at) = menu_at {
+            self.toggle_voice_menu(crate::ui::voice_menu::VoiceMenuKind::Stream(streamer), Rect::from_min_size(at, vec2(1.0, 1.0)));
+        }
+        if open {
+            self.open_call_view_for(channel);
+        }
     }
 
     /// Full screen: the picture over everything, Esc (or double-click) to leave.
@@ -1176,7 +1448,7 @@ impl RustCord {
         let streamer = w.streamer;
         self.refresh_frames(ctx);
         let Some(w) = self.watching.iter().find(|w| w.streamer == streamer) else { return };
-        let (tex, size) = (w.frame.clone(), w.size);
+        let (tex, size, zoom, cover, pan) = (w.frame.clone(), w.size, w.zoom, w.cover, w.pan);
         let screen = ctx.screen_rect();
         // Esc closes an open menu first.
         let menu_open = self.voice_menu_open(crate::ui::voice_menu::VoiceMenuKind::Stream(streamer));
@@ -1186,8 +1458,9 @@ impl RustCord {
             let (r, resp) = ui.allocate_exact_size(screen.size(), Sense::click());
             ui.painter().rect_filled(r, 0.0, Color32::BLACK);
             if let Some(tex) = &tex {
-                let video = fit(r, size.0 as f32, size.1 as f32);
-                egui::Image::new((tex.id(), video.size())).paint_at(ui, video);
+                let pan = clamp_pan(r, size.0 as f32, size.1 as f32, cover, zoom, pan);
+                let (video, uv) = stream_view(r, size.0 as f32, size.1 as f32, cover, zoom, pan);
+                egui::Image::new((tex.id(), video.size())).uv(uv).paint_at(ui, video);
             }
             if ui.rect_contains_pointer(r) {
                 ui.painter().text(pos2(r.right() - 20.0, r.top() + 20.0), Align2::RIGHT_TOP, crate::i18n::tr("Esc to exit full screen"), FontId::proportional(13.0), crate::style::rgba(255, 255, 255, 140));
@@ -1498,7 +1771,7 @@ impl RustCord {
                     // (Discord's grid), 24 between rows.
                     ui.allocate_ui_with_layout(vec2(width, content_height), egui::Layout::top_down(egui::Align::Min), |ui| {
                         ui.set_min_size(vec2(width, content_height));
-                        egui::ScrollArea::vertical().id_salt("share_sources").auto_shrink([false, false]).max_height(content_height).show(ui, |ui| {
+                        crate::ui::scroll::vertical().id_salt("share_sources").auto_shrink([false, false]).max_height(content_height).show(ui, |ui| {
                             ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
                             ui.add_space(8.0);
                             let note = |ui: &mut Ui, text: &str| {
