@@ -345,9 +345,16 @@ fn list_path() -> Option<PathBuf> {
     crate::paths::cache_dir().map(|d| d.join(LIST_FILE))
 }
 
+fn read_list(path: &std::path::Path) -> Option<String> {
+    use std::io::Read;
+    let mut text = String::new();
+    std::fs::File::open(path).ok()?.take(LIST_MAX_BYTES as u64 + 1).read_to_string(&mut text).ok()?;
+    (text.len() <= LIST_MAX_BYTES).then_some(text)
+}
+
 /// The saved list, its ETag and when it was downloaded (nothing saved: an empty list, never).
 fn load_list() -> (Catalog, Option<String>, u64) {
-    let file = list_path().and_then(|p| std::fs::read_to_string(p).ok());
+    let file = list_path().and_then(|p| read_list(&p));
     file.and_then(Catalog::from_tsv).unwrap_or_default()
 }
 
@@ -365,7 +372,7 @@ pub fn save_list(answer: Option<(&[u8], Option<&str>)>) -> Result<usize, String>
         // (Not changed, but the saved list is gone, say the cache folder was
         // cleared: nothing to keep. The next try asks without the ETag.)
         None => {
-            let (catalog, etag, _) = std::fs::read_to_string(&path).ok().and_then(Catalog::from_tsv).ok_or("the saved list is gone")?;
+            let (catalog, etag, _) = read_list(&path).and_then(Catalog::from_tsv).ok_or("the saved list is gone")?;
             (catalog, etag)
         }
     };
@@ -529,11 +536,19 @@ fn wine_program(cmdline: &[u8]) -> Option<(String, String)> {
 }
 
 #[cfg(any(target_os = "linux", test))]
-fn read_wine_program(input: impl std::io::Read) -> Option<(String, String)> {
-    use std::io::BufRead;
-    let mut first = Vec::new();
-    std::io::BufReader::with_capacity(4096, input.take(4096)).read_until(0, &mut first).ok()?;
-    wine_program(&first)
+fn read_wine_program(mut input: impl std::io::Read) -> Option<(String, String)> {
+    let mut buf = [0; 4096];
+    let mut used = 0;
+    while used < buf.len() {
+        let tail = buf.get_mut(used..)?;
+        let n = input.read(tail).ok()?;
+        if n == 0 { break; }
+        used += n;
+        if tail.get(..n)?.contains(&0) {
+            return wine_program(buf.get(..used)?);
+        }
+    }
+    None
 }
 
 #[cfg(windows)]
@@ -796,6 +811,10 @@ pub struct Polled {
 }
 
 impl Games {
+    pub fn enabled(opted_in: bool, demo: bool) -> bool {
+        opted_in && !demo
+    }
+
     pub fn start(&mut self, ctx: &eframe::egui::Context) {
         self.on = true;
         self.registered = load_registered();
@@ -1014,6 +1033,9 @@ mod tests {
 
     #[test]
     fn stopping_detection_drops_pending_streamer_reports() {
+        assert!(!Games::enabled(false, false));
+        assert!(!Games::enabled(true, true));
+        assert!(Games::enabled(true, false));
         let (asks, asked) = mpsc::channel();
         let (report, reports) = mpsc::channel();
         let mut games = Games { on: true, detector: Some(Detector { asks, reports }), ..Default::default() };
