@@ -10,13 +10,11 @@
 //! asks the API for `/applications/detectable`, and neither does RustCord.
 //! RustCord keeps only this system's executables from the list, in a small
 //! file in the cache folder, and looks at the running programs every
-//! [`SCAN_EVERY`] on a thread of its own. While the experiment is off there
-//! is no thread, no download and no file written.
-//!
-//! On Linux the list's Windows executables are kept as well: nearly every
-//! game played there is a Windows game run by Wine or Proton (the list names
-//! hardly any Linux ones), and a process of Wine's loader is seen as the
-//! Windows program it runs.
+//! [`SCAN_EVERY`] on a thread of its own. The same look tells Streamer Mode
+//! when OBS or another streaming program runs (Discord's "Automatically
+//! enable Streamer Mode"). While the experiment is off there is no thread,
+//! no download and no file written.
+//! Linux also keeps Windows executables for games running under Wine or Proton.
 
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -60,6 +58,8 @@ pub struct Playing {
     pub application_id: Option<String>,
     /// The program's file name, lowercase.
     pub exe: String,
+    /// Its process (Toggle Screen Share streams this process's window).
+    pub pid: u32,
     /// When RustCord first saw it running (Unix milliseconds).
     pub since_ms: u64,
 }
@@ -139,6 +139,7 @@ struct Exe {
     at: u32,
     len: u32,
     line: u32,
+    wine: bool,
 }
 
 /// The part of a list entry RustCord reads (the rest is skipped unread).
@@ -172,6 +173,24 @@ fn file_name(exe: &str) -> &str {
 /// A program's path in the list's form: lowercase, `/` between folders.
 fn list_form(path: &str) -> String {
     path.to_lowercase().replace('\\', "/")
+}
+
+/// The process (as [`Playing::pid`] has it) whose window a Go Live window
+/// source (`window:<handle>`) shows.
+#[cfg(windows)]
+pub fn window_pid(source_id: &str) -> Option<u32> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
+    let handle = source_id.strip_prefix("window:")?.parse::<u64>().ok()?;
+    let mut pid = 0u32;
+    // SAFETY: only asks which process owns the window; a window that has
+    // gone since gives 0.
+    unsafe { GetWindowThreadProcessId(handle as usize as _, &mut pid) };
+    (pid != 0).then_some(pid)
+}
+
+#[cfg(not(windows))]
+pub fn window_pid(_: &str) -> Option<u32> {
+    None
 }
 
 /// Whether `path` (in the list's form) is `exe`: it ends with it, at a folder boundary.
@@ -221,9 +240,14 @@ impl Catalog {
                 kept = true;
             }
             self.text.push('\t');
+            // Linux stores both platforms. Keep their provenance on disk too.
+            let wine = cfg!(target_os = "linux") && e.os == "win32";
+            if cfg!(target_os = "linux") {
+                self.text.push(if wine { 'w' } else { 'l' });
+            }
             let at = self.text.len();
             self.text.push_str(&tsv_field(&list_form(&e.name)));
-            self.exes.push(Exe { at: at as u32, len: (self.text.len() - at) as u32, line });
+            self.exes.push(Exe { at: at as u32, len: (self.text.len() - at) as u32, line, wine });
         }
         if kept {
             self.text.push('\n');
@@ -273,7 +297,17 @@ impl Catalog {
             let before = catalog.exes.len();
             for (i, field) in l.trim_end_matches('\n').split('\t').enumerate() {
                 if i >= 2 && !field.is_empty() {
-                    catalog.exes.push(Exe { at: at as u32, len: field.len() as u32, line: line as u32 });
+                    let (wine, exe) = if cfg!(target_os = "linux") {
+                        match field.as_bytes().first()? {
+                            b'w' => (true, field.get(1..)?),
+                            b'l' => (false, field.get(1..)?),
+                            _ => return None,
+                        }
+                    } else {
+                        (false, field)
+                    };
+                    let start = at + field.len() - exe.len();
+                    catalog.exes.push(Exe { at: start as u32, len: exe.len() as u32, line: line as u32, wine });
                 }
                 at += field.len() + 1;
             }
@@ -291,10 +325,11 @@ impl Catalog {
     /// The game a running program is, (Discord's ID, name): by its file name
     /// (lowercase), asking for its whole path (in the list's form) only when
     /// an executable of that name names folders too.
-    fn find(&self, name: &str, path: &mut impl FnMut() -> Option<String>) -> Option<(&str, &str)> {
+    fn find(&self, wine: bool, name: &str, path: &mut impl FnMut() -> Option<String>) -> Option<(&str, &str)> {
         let from = self.exes.partition_point(|e| file_name(self.exe(e)) < name);
         let mut full: Option<Option<String>> = None;
         for e in self.exes[from..].iter().take_while(|e| file_name(self.exe(e)) == name) {
+            if e.wine != wine { continue; }
             let exe = self.exe(e);
             if exe.len() == name.len() || full.get_or_insert_with(&mut *path).as_deref().is_some_and(|p| path_is(p, exe)) {
                 let mut fields = self.text[e.line as usize..].splitn(3, '\t');
@@ -356,10 +391,19 @@ pub struct Program {
 
 /// One running process: its file name (lowercase), and how to get its path.
 struct Process {
+    wine: bool,
     name: String,
     /// The path, when listing the processes gave it.
     path: Option<String>,
     pid: u32,
+}
+
+impl Process {
+    fn listed<'a>(&self, catalog: &'a Catalog) -> Option<(&'a str, &'a str)> {
+        catalog.find(self.wine, &self.name, &mut || {
+            self.path.as_deref().map(list_form).or_else(|| os::path(self.pid).map(|s| list_form(&s)))
+        })
+    }
 }
 
 /// Whether the game was switched off in Registered Games.
@@ -369,29 +413,53 @@ fn switched_off(games: &[Registered], exe: &str, application_id: Option<&str>) -
 
 /// The game running now: the one already playing while it runs, else the
 /// first program that is a game added by hand or one in Discord's list.
-fn scan(catalog: &Catalog, games: &[Registered], before: Option<&Playing>) -> Option<Playing> {
-    let processes = os::processes();
-    let still = |b: &&Playing| processes.iter().any(|p| p.name == b.exe) && !switched_off(games, &b.exe, b.application_id.as_deref());
-    if let Some(b) = before.filter(still) {
-        return Some(b.clone());
+fn scan(processes: &[Process], catalog: &Catalog, games: &[Registered], before: Option<&Playing>) -> Option<Playing> {
+    // The game still running: its own process, or (when that one closed)
+    // another of the same program.
+    if let Some(b) = before.filter(|b| !switched_off(games, &b.exe, b.application_id.as_deref())) {
+        // A namesake on another platform (or in another folder) must
+        // not inherit a game that has just exited.
+        let same = |p: &&Process| p.name == b.exe && b.application_id.as_deref().is_none_or(|id| {
+            p.listed(catalog).is_some_and(|(found, _)| found == id)
+        });
+        let mine = processes.iter().find(|p| p.pid == b.pid && same(p)).or_else(|| processes.iter().find(same));
+        if let Some(p) = mine {
+            return Some(Playing { pid: p.pid, ..b.clone() });
+        }
     }
     let since_ms = unix_now().as_millis() as u64;
-    for p in &processes {
+    for p in processes {
         if let Some(g) = games.iter().find(|g| g.application_id.is_none() && g.exe == p.name) {
             if g.off {
                 continue;
             }
-            return Some(Playing { name: g.name.clone(), application_id: None, exe: p.name.clone(), since_ms });
+            return Some(Playing { name: g.name.clone(), application_id: None, exe: p.name.clone(), pid: p.pid, since_ms });
         }
-        let mut path = || p.path.as_deref().map(list_form).or_else(|| os::path(p.pid).map(|s| list_form(&s)));
-        if let Some((id, name)) = catalog.find(&p.name, &mut path) {
+        if let Some((id, name)) = p.listed(catalog) {
             if switched_off(games, &p.name, Some(id)) {
                 continue;
             }
-            return Some(Playing { name: name.to_string(), application_id: Some(id.to_string()), exe: p.name.clone(), since_ms });
+            return Some(Playing { name: name.to_string(), application_id: Some(id.to_string()), exe: p.name.clone(), pid: p.pid, since_ms });
         }
     }
     None
+}
+
+/// Whether a process is one of `tools` (`crate::streamer::STREAMER_TOOLS`):
+/// by its file name, and the folder before it where a tool names one; a
+/// macOS app by its bundle among the path's folders.
+fn is_streamer_tool(tools: &[&str], p: &Process) -> bool {
+    tools.iter().any(|tool| {
+        if tool.ends_with(".app") {
+            p.path.as_deref().is_some_and(|path| path.split('/').any(|part| part.eq_ignore_ascii_case(tool)))
+        } else if file_name(tool) != p.name {
+            false
+        } else if tool.contains('/') {
+            p.path.clone().or_else(|| os::path(p.pid)).is_some_and(|path| path_is(&list_form(&path), tool))
+        } else {
+            true
+        }
+    })
 }
 
 /// Folders whose programs are the system's own, never games (in the list's form).
@@ -443,10 +511,29 @@ fn is_wine_loader(name: &str) -> bool {
 /// path is still first (the process is starting) and when there's nothing.
 #[cfg(any(target_os = "linux", test))]
 fn wine_program(cmdline: &[u8]) -> Option<(String, String)> {
-    let first = cmdline.split(|&b| b == 0).next().filter(|f| !f.is_empty())?;
-    let path = String::from_utf8_lossy(first).into_owned();
-    let name = path.rsplit(['\\', '/']).next().filter(|n| !n.is_empty() && !is_wine_loader(n))?.to_lowercase();
-    Some((name, path))
+    let end = cmdline.iter().take(4096).position(|&b| b == 0)?;
+    let path = String::from_utf8_lossy(cmdline.get(..end)?).into_owned();
+    let form = list_form(&path);
+    let name = file_name(&form);
+    if name.is_empty() || is_wine_loader(name) || form.starts_with("c:/windows/")
+        || form.contains("/drive_c/windows/") || form.contains("/dosdevices/c:/windows/")
+        || matches!(name.strip_suffix(".exe").unwrap_or(name),
+            "start" | "winedevice" | "services" | "explorer" | "plugplay" | "rpcss" | "svchost"
+            | "conhost" | "wineboot" | "winemenubuilder" | "wineserver" | "winedbg" | "winecfg"
+            | "rundll32" | "regsvr32" | "tabtip" | "wineconsole" | "winemenubuilder64" | "winepath"
+            | "installinf-x86" | "installinf-x86_64" | "msiexec" | "cmd" | "regedit")
+    {
+        return None;
+    }
+    Some((name.to_owned(), path))
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn read_wine_program(input: impl std::io::Read) -> Option<(String, String)> {
+    use std::io::BufRead;
+    let mut first = Vec::new();
+    std::io::BufReader::with_capacity(4096, input.take(4096)).read_until(0, &mut first).ok()?;
+    wine_program(&first)
 }
 
 #[cfg(windows)]
@@ -473,7 +560,7 @@ mod os {
             while more != 0 {
                 if e.th32ProcessID != 0 && e.th32ProcessID != me {
                     let len = e.szExeFile.iter().position(|c| *c == 0).unwrap_or(e.szExeFile.len());
-                    out.push(Process { name: String::from_utf16_lossy(&e.szExeFile[..len]).to_lowercase(), path: None, pid: e.th32ProcessID });
+                    out.push(Process { wine: false, name: String::from_utf16_lossy(&e.szExeFile[..len]).to_lowercase(), path: None, pid: e.th32ProcessID });
                 }
                 more = Process32NextW(snap, &mut e);
             }
@@ -522,11 +609,11 @@ mod os {
                 // Every Windows program Wine runs is Wine's loader here: the
                 // one it runs is on its command line, read for these only.
                 if super::is_wine_loader(name) {
-                    if let Some((name, path)) = std::fs::read(format!("/proc/{pid}/cmdline")).ok().and_then(|c| super::wine_program(&c)) {
-                        return Some(Process { name, path: Some(path), pid });
-                    }
+                    let file = std::fs::File::open(format!("/proc/{pid}/cmdline")).ok()?;
+                    let (name, path) = super::read_wine_program(file)?;
+                    return Some(Process { wine: true, name, path: Some(path), pid });
                 }
-                Some(Process { name: name.to_lowercase(), path: Some(path), pid })
+                Some(Process { wine: false, name: name.to_lowercase(), path: Some(path), pid })
             })
             .collect()
     }
@@ -562,7 +649,7 @@ mod os {
             let len = unsafe { libc::proc_pidpath(pid, buf.as_mut_ptr().cast(), buf.len() as u32) };
             if len > 0 {
                 let path = String::from_utf8_lossy(&buf[..(len as usize).min(buf.len())]).into_owned();
-                out.push(Process { name: super::file_name(&path).to_lowercase(), path: Some(path), pid: pid as u32 });
+                out.push(Process { wine: false, name: super::file_name(&path).to_lowercase(), path: Some(path), pid: pid as u32 });
             }
         }
         out
@@ -607,6 +694,9 @@ enum Report {
     ListDue(Option<String>),
     /// The running programs.
     Programs(Vec<Program>),
+    /// A streaming program (OBS, XSplit…) started running, or the last one
+    /// quit.
+    StreamerTools(bool),
 }
 
 /// The detection thread, while the experiment is on. Dropping it ends the thread.
@@ -637,6 +727,7 @@ fn run(asked: &mpsc::Receiver<Ask>, tell: impl Fn(Report), mut games: Vec<Regist
     let can_save = list_path().is_some();
     let mut asked_for_list: Option<Instant> = None;
     let mut playing: Option<Playing> = None;
+    let mut streaming = false;
     loop {
         // Discord's list, once a day (a download that didn't come is asked
         // for again an hour later).
@@ -648,10 +739,17 @@ fn run(asked: &mpsc::Receiver<Ask>, tell: impl Fn(Report), mut games: Vec<Regist
             let saved = list_path().is_some_and(|p| p.is_file());
             tell(Report::ListDue(etag.clone().filter(|_| saved)));
         }
-        let now = scan(&catalog, &games, playing.as_ref());
+        let processes = os::processes();
+        let now = scan(&processes, &catalog, &games, playing.as_ref());
         if now != playing {
             playing = now;
             tell(Report::Playing(playing.clone()));
+        }
+        // The same look serves Streamer Mode's automatic switch.
+        let tools = processes.iter().any(|p| is_streamer_tool(crate::streamer::STREAMER_TOOLS, p));
+        if tools != streaming {
+            streaming = tools;
+            tell(Report::StreamerTools(tools));
         }
         match asked.recv_timeout(SCAN_EVERY) {
             Ok(Ask::Games(g)) => games = g,
@@ -693,6 +791,8 @@ pub struct Polled {
     pub playing: bool,
     /// Discord's list is due: download it, sending this ETag.
     pub list_due: Option<Option<String>>,
+    /// A streaming program started running (true) or the last one quit.
+    pub streamer_tools: Option<bool>,
 }
 
 impl Games {
@@ -720,6 +820,7 @@ impl Games {
                 }
                 Report::ListDue(etag) => out.list_due = Some(etag),
                 Report::Programs(p) => self.programs = Some(p),
+                Report::StreamerTools(on) => out.streamer_tools = Some(on),
             }
         }
         // A game of Discord's list played here for the first time joins
@@ -799,20 +900,20 @@ mod tests {
         assert_eq!(catalog.len(), 2, "{catalog:?}");
         assert_eq!(catalog.exes.len(), if cfg!(target_os = "linux") { 4 } else { 2 }, "{catalog:?}");
         let no_path = &mut || None;
-        assert_eq!(catalog.find("solo.exe", no_path).is_some(), !cfg!(target_os = "macos"));
+        assert_eq!(catalog.find(cfg!(target_os = "linux"), "solo.exe", no_path).is_some(), !cfg!(target_os = "macos"));
         if cfg!(target_os = "macos") {
             let mut solo = || Some("/applications/solo.app/contents/macos/solo".to_string());
-            assert_eq!(catalog.find("solo", &mut solo), Some(("1", "Solo Game")));
+            assert_eq!(catalog.find(false, "solo", &mut solo), Some(("1", "Solo Game")));
         } else {
-            assert_eq!(catalog.find(&exe("solo"), no_path), Some(("1", "Solo Game")));
+            assert_eq!(catalog.find(false, &exe("solo"), no_path), Some(("1", "Solo Game")));
         }
-        assert_eq!(catalog.find(&exe("launcher"), no_path), None);
+        assert_eq!(catalog.find(false, &exe("launcher"), no_path), None);
         // "game" names folders: the path decides.
-        assert_eq!(catalog.find(&exe("game"), no_path), None);
+        assert_eq!(catalog.find(false, &exe("game"), no_path), None);
         let mut deep = || Some(format!("c:/games/deep/bin/{}", exe("game")));
-        assert_eq!(catalog.find(&exe("game"), &mut deep), Some(("2", "Deep Game")));
+        assert_eq!(catalog.find(false, &exe("game"), &mut deep), Some(("2", "Deep Game")));
         let mut elsewhere = || Some(format!("c:/games/notdeep/bin/{}", exe("game")));
-        assert_eq!(catalog.find(&exe("game"), &mut elsewhere), None);
+        assert_eq!(catalog.find(false, &exe("game"), &mut elsewhere), None);
         assert!(path_is("c:/x/deep/bin/game.exe", "deep/bin/game.exe"));
         assert!(!path_is("c:/x/undeep/bin/game.exe", "deep/bin/game.exe"));
         assert_eq!(list_form(r"C:\Games\Deep\Bin\Game.exe"), "c:/games/deep/bin/game.exe");
@@ -853,11 +954,9 @@ mod tests {
         let windows = b"Z:\\home\\u\\My Games\\Game Folder\\Other\\Child.exe\0-some\0arg\0\0\0";
         assert_eq!(wine_program(windows), Some(("child.exe".into(), r"Z:\home\u\My Games\Game Folder\Other\Child.exe".into())));
         let own = b"C:\\windows\\system32\\explorer.exe\0/desktop\0\0\0";
-        assert_eq!(wine_program(own), Some(("explorer.exe".into(), r"C:\windows\system32\explorer.exe".into())));
-        let doubled = b"Z:\\opt\\proton\\files\\share\\wine\\mono\\support\\\\installinf-x86.exe\0Z:\\x.inf\0\0";
-        assert_eq!(wine_program(doubled).map(|(name, _)| name).as_deref(), Some("installinf-x86.exe"));
-        assert_eq!(wine_program(b"start.exe\0/exec\0/home/u/Game.exe\0-some\0\0"), Some(("start.exe".into(), "start.exe".into())));
-        assert_eq!(wine_program(b"C:\\Games\\Last.exe"), Some(("last.exe".into(), r"C:\Games\Last.exe".into())));
+        assert_eq!(wine_program(own), None);
+        assert_eq!(wine_program(b"start.exe\0/exec\0/home/u/Game.exe\0"), None);
+        assert_eq!(wine_program(b"C:\\Games\\Last.exe"), None);
         let accented = "/home/u/Jeu é/Accent.exe\0\0".as_bytes();
         assert_eq!(wine_program(accented), Some(("accent.exe".into(), "/home/u/Jeu é/Accent.exe".into())));
         assert_eq!(wine_program(b"/home/u/Jeu \xe9/Latin.exe\0"), Some(("latin.exe".into(), "/home/u/Jeu \u{fffd}/Latin.exe".into())));
@@ -880,22 +979,66 @@ mod tests {
         let cmdline = b"Z:\\home\\u\\Steam\\steamapps\\common\\Counter-Strike Global Offensive\\game\\bin\\win64\\cs2.exe\0-steam\0\0\0";
         let (name, path) = wine_program(cmdline).unwrap();
         let mut path = || Some(list_form(&path));
-        let found = catalog.find(&name, &mut path);
+        let found = catalog.find(cfg!(target_os = "linux"), &name, &mut path);
         assert_eq!(found, (!cfg!(target_os = "macos")).then_some(("9", "Counter-Strike 2")));
         let mut elsewhere = || Some("z:/home/u/games/cs2.exe".to_string());
-        assert_eq!(catalog.find("cs2.exe", &mut elsewhere), None);
+        assert_eq!(catalog.find(cfg!(target_os = "linux"), "cs2.exe", &mut elsewhere), None);
     }
 
-    /// Wine's own Windows programs are the system's, never offered by "Add it!".
+    #[test]
+    fn bounded_first_argument_and_helpers() {
+        let mut input = std::io::Cursor::new(vec![b'x'; 9000]);
+        assert!(read_wine_program(&mut input).is_none());
+        assert_eq!(input.position(), 4096);
+        assert_eq!(read_wine_program(&b"game.exe\0-other\0"[..]).unwrap().0, "game.exe");
+        for helper in ["START.EXE", "winedevice.exe", "services.exe", "explorer.exe", "plugplay.exe",
+            "rpcss.exe", "svchost.exe", "conhost.exe", "wineboot", "winemenubuilder.exe"] {
+            assert!(wine_program(format!("{helper}\0").as_bytes()).is_none());
+        }
+        assert!(wine_program(b"/prefix/drive_c/Windows/system32/other.exe\0").is_none());
+        assert!(wine_program(b"C:\\windows\\system32\\other.exe\0").is_none());
+    }
+
     #[cfg(target_os = "linux")]
     #[test]
-    fn wines_own_programs_are_not_offered() {
-        let system = system_folders();
-        let offered = |cmdline: &[u8]| wine_program(cmdline).is_some_and(|(_, path)| !system.iter().any(|s| list_form(&path).starts_with(s.as_str())));
-        assert!(!offered(b"C:\\windows\\system32\\services.exe\0\0"));
-        assert!(!offered(b"C:\\windows\\syswow64\\rundll32.exe\0setupapi,InstallHinfSection\0\0"));
-        assert!(offered(b"Z:\\home\\u\\Games\\Game.exe\0\0"));
-        assert!(offered(b"C:\\Program Files\\Game\\Game.exe\0\0"));
+    fn same_name_different_platforms_after_cache_reload() {
+        let json = br#"[{"id":"1","name":"Native","executables":[{"os":"linux","name":"game.exe"}]},
+            {"id":"2","name":"Wine","executables":[{"os":"win32","name":"game.exe"}]}]"#;
+        let tsv = Catalog::from_discord(json).unwrap().to_tsv(None, 1);
+        let (catalog, _, _) = Catalog::from_tsv(tsv).unwrap();
+        let process = |wine| Process { wine, name: "game.exe".into(), path: None, pid: 1 };
+        let first = scan(&[process(true)], &catalog, &[], None).unwrap();
+        assert_eq!(first.name, "Wine");
+        assert_eq!(scan(&[process(false)], &catalog, &[], Some(&first)).unwrap().name, "Native");
+    }
+
+    #[test]
+    fn stopping_detection_drops_pending_streamer_reports() {
+        let (asks, asked) = mpsc::channel();
+        let (report, reports) = mpsc::channel();
+        let mut games = Games { on: true, detector: Some(Detector { asks, reports }), ..Default::default() };
+        report.send(Report::StreamerTools(true)).unwrap();
+        assert_eq!(games.poll().streamer_tools, Some(true));
+        report.send(Report::StreamerTools(false)).unwrap();
+        games.stop();
+        games.ask_programs();
+        assert!(!games.on && games.detector.is_none());
+        assert_eq!(games.poll().streamer_tools, None);
+        assert!(matches!(asked.try_recv(), Err(mpsc::TryRecvError::Disconnected)));
+    }
+
+    /// Streaming programs are known by their file name, the folder before
+    /// it where one is named, or (macOS) their app bundle.
+    #[test]
+    fn streaming_programs_are_found() {
+        let tools = ["obs/obs.exe", "obs64.exe", "obs.app"];
+        let process = |name: &str, path: Option<&str>| Process { wine: false, name: name.into(), path: path.map(String::from), pid: 0 };
+        assert!(is_streamer_tool(&tools, &process("obs64.exe", None)));
+        assert!(is_streamer_tool(&tools, &process("obs.exe", Some("C:\\Program Files\\OBS\\obs.exe"))));
+        assert!(!is_streamer_tool(&tools, &process("obs.exe", Some("C:\\Games\\Other\\obs.exe"))), "another program with that name");
+        assert!(is_streamer_tool(&tools, &process("obs", Some("/Applications/OBS.app/Contents/MacOS/obs"))));
+        assert!(!is_streamer_tool(&tools, &process("obs", Some("/usr/local/bin/obs"))));
+        assert!(!is_streamer_tool(&tools, &process("game.exe", None)));
     }
 
     /// A game switched off stays undetected: one added by hand by its
@@ -914,7 +1057,7 @@ mod tests {
     /// A detected game goes out as Discord's desktop app sends one.
     #[test]
     fn a_game_is_an_activity() {
-        let p = Playing { name: "Deep Game".into(), application_id: Some("2".into()), exe: "game.exe".into(), since_ms: 5 };
+        let p = Playing { name: "Deep Game".into(), application_id: Some("2".into()), exe: "game.exe".into(), pid: 7, since_ms: 5 };
         assert_eq!(p.activity(), serde_json::json!({ "type": 0, "name": "Deep Game", "application_id": "2", "timestamps": { "start": 5 } }));
         let own = Playing { application_id: None, ..p };
         assert!(own.activity().get("application_id").is_none());
