@@ -296,19 +296,21 @@ impl Looker {
             self.lock = Some(Lock { player: p.id.clone(), song, since_ms: now_ms, paused_at: None, track });
         }
         let lock = self.lock.as_mut().expect("just set");
-        if !p.playing {
-            // Paused: off your status (as Spotify's is), back when it plays
-            // on; looked at again when the pause has gone on too long.
+        // Paused: still on your status, without its time bar (Spotify's goes);
+        // looked at again when the pause has gone on long enough to end it.
+        let again = if p.playing {
+            lock.paused_at = None;
+            None
+        } else {
             let paused = lock.paused_at.get_or_insert_with(Instant::now).elapsed();
-            return (None, Some(PAUSED_FOR.saturating_sub(paused) + Duration::from_secs(1)));
-        }
-        lock.paused_at = None;
+            Some(PAUSED_FOR.saturating_sub(paused) + Duration::from_secs(1))
+        };
         let (track, since_ms) = (lock.track.clone(), lock.since_ms);
         let assets = match (&track, APP_ID) {
             (Some(t), Some(app)) => self.pictures(http, app, t).await,
             _ => HashMap::new(),
         };
-        (Some(activity(&p, track.as_deref(), since_ms, now_ms, &assets, self.site.as_ref().and_then(|s| s.logo.as_deref()))), None)
+        (Some(activity(&p, track.as_deref(), since_ms, now_ms, &assets, self.site.as_ref().and_then(|s| s.logo.as_deref()))), again)
     }
 
     /// Whether `p` plays SoundCloud's track: Some(its track, or None when
@@ -529,21 +531,27 @@ fn cut(s: &str) -> String {
 }
 
 /// The presence activity: "Listening to SoundCloud", the title (linked to
-/// its page), the artist (linked to theirs), the time bar, and with the
-/// application the cover, SoundCloud's logo and "Listen on SoundCloud".
+/// its page), the artist (linked to theirs), the time bar (none while
+/// paused), and with the application the cover, SoundCloud's logo ("Paused"
+/// on it while paused) and "Listen on SoundCloud".
 fn activity(p: &Player, track: Option<&Track>, since_ms: u64, now_ms: u64, assets: &HashMap<String, String>, logo: Option<&str>) -> Value {
     let title = track.map_or(p.title.as_str(), |t| t.title.as_str());
     let artist = track.map_or(p.artist.as_str(), |t| t.artist.as_str());
     let length = p.duration_ms.filter(|d| *d > 0).or_else(|| track.and_then(|t| t.duration_ms));
-    let timestamps = match (p.position_at(now_ms), length) {
-        (Some(at), Some(length)) => {
+    let timestamps = match (p.playing, p.position_at(now_ms), length) {
+        (false, ..) => None,
+        (true, Some(at), Some(length)) => {
             let start = now_ms.saturating_sub(at.min(length));
-            json!({ "start": start, "end": start + length })
+            Some(json!({ "start": start, "end": start + length }))
         }
-        _ => json!({ "start": since_ms }),
+        (true, ..) => Some(json!({ "start": since_ms })),
     };
     let (Some(app), Some(t)) = (APP_ID, track) else {
-        return json!({ "type": 2, "name": "SoundCloud", "details": cut(title), "state": cut(artist), "timestamps": timestamps });
+        let mut a = json!({ "type": 2, "name": "SoundCloud", "details": cut(title), "state": cut(artist) });
+        if let Some(ts) = timestamps {
+            a["timestamps"] = ts;
+        }
+        return a;
     };
     let mut pictures = json!({ "large_text": cut(t.album.as_deref().unwrap_or(title)), "large_url": t.url });
     if let Some(cover) = t.artwork_at("t500x500") {
@@ -551,12 +559,15 @@ fn activity(p: &Player, track: Option<&Track>, since_ms: u64, now_ms: u64, asset
     }
     if let Some(logo) = logo {
         pictures["small_image"] = json!(logo);
-        pictures["small_text"] = json!("SoundCloud");
+        pictures["small_text"] = json!(if p.playing { "SoundCloud" } else { "Paused" });
     }
     let mut a = json!({
-        "type": 2, "details": cut(title), "state": cut(artist), "details_url": t.url, "timestamps": timestamps,
+        "type": 2, "details": cut(title), "state": cut(artist), "details_url": t.url,
         "assets": pictures, "buttons": [{ "label": "Listen on SoundCloud", "url": t.url }],
     });
+    if let Some(ts) = timestamps {
+        a["timestamps"] = ts;
+    }
     if !t.artist_url.is_empty() {
         a["state_url"] = json!(t.artist_url);
     }
@@ -564,8 +575,8 @@ fn activity(p: &Player, track: Option<&Track>, since_ms: u64, now_ms: u64, asset
 }
 
 /// Is `b` the same as `a` (same track and pictures, started within three
-/// seconds)? A look's position jitters by a second or so; a seek or a new
-/// track is a change.
+/// seconds)? A look's position jitters by a second or so; a seek, a pause
+/// or a new track is a change.
 pub fn same(a: Option<&Value>, b: Option<&Value>) -> bool {
     match (a, b) {
         (None, None) => true,
@@ -573,6 +584,7 @@ pub fn same(a: Option<&Value>, b: Option<&Value>) -> bool {
             a["details"] == b["details"]
                 && a["state"] == b["state"]
                 && a["assets"] == b["assets"]
+                && a.get("timestamps").is_some() == b.get("timestamps").is_some()
                 && a["timestamps"]["end"].is_null() == b["timestamps"]["end"].is_null()
                 && {
                     let start = |v: &Value| v["timestamps"]["start"].as_u64().unwrap_or(0);
@@ -670,5 +682,10 @@ mod tests {
         assert!(same(Some(&a), Some(&activity(&p, None, 500, 11_000, &none, None))));
         p.title = "Outro".into();
         assert!(!same(Some(&a), Some(&activity(&p, None, 500, 11_000, &none, None))));
+        // Paused: still there, without a time bar.
+        p.playing = false;
+        let paused = activity(&p, None, 500, 11_000, &none, None);
+        assert_eq!((paused["details"].as_str(), paused.get("timestamps")), (Some("Outro"), None));
+        assert!(!same(Some(&a), Some(&paused)));
     }
 }
