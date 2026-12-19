@@ -254,8 +254,10 @@ struct Looker {
     site: Option<Site>,
     /// When asking SoundCloud last failed (asked again a minute later).
     failed_at: Option<Instant>,
-    /// Picture URL → Discord's `mp:` path for it.
+    /// Picture URL → Discord's `mp:` path for it ("": Discord refused it).
     assets: HashMap<String, String>,
+    /// When asking Discord for pictures last failed (asked again a minute later).
+    assets_failed_at: Option<Instant>,
 }
 
 impl Looker {
@@ -429,25 +431,34 @@ impl Looker {
         }
     }
 
-    /// The cover, SoundCloud's logo and the pause badge as Discord pictures
-    /// (`mp:` paths), asked for once each.
+    /// SoundCloud's logo, the pause badge and the cover as Discord pictures
+    /// (`mp:` paths), asked for once each, two at a time (Discord's most per
+    /// ask). The logo and badge go first: they're asked for once a session.
     async fn pictures(&mut self, http: &discord::Http, app: &str, t: &Track) -> HashMap<String, String> {
-        let urls: Vec<String> = t.artwork_at("t500x500").into_iter().chain(self.site.as_ref().and_then(|s| s.logo.clone())).chain([pause_badge()]).collect();
-        let wanted: Vec<&String> = urls.iter().filter(|u| !self.assets.contains_key(*u)).collect();
-        if !wanted.is_empty() {
-            match http.request(reqwest::Method::POST, &format!("/applications/{app}/external-assets"), Some(json!({ "urls": wanted }))).await {
-                Ok(v) => {
-                    for item in v.as_array().into_iter().flatten() {
-                        if let (Some(url), Some(path)) = (item["url"].as_str(), item["external_asset_path"].as_str()) {
-                            self.assets.insert(url.to_string(), format!("mp:{path}"));
+        let urls: Vec<String> = self.site.as_ref().and_then(|s| s.logo.clone()).into_iter().chain([pause_badge()]).chain(t.artwork_at("t500x500")).collect();
+        let wanted: Vec<String> = urls.iter().filter(|u| !self.assets.contains_key(*u)).cloned().collect();
+        // (A failed ask, unlike a refusal, is tried again a minute later.)
+        if !wanted.is_empty() && self.assets_failed_at.is_none_or(|at| at.elapsed() > Duration::from_secs(60)) {
+            self.assets_failed_at = None;
+            for pair in wanted.chunks(2) {
+                match http.request(reqwest::Method::POST, &format!("/applications/{app}/external-assets"), Some(json!({ "urls": pair }))).await {
+                    Ok(v) => {
+                        for item in v.as_array().into_iter().flatten() {
+                            if let (Some(url), Some(path)) = (item["url"].as_str(), item["external_asset_path"].as_str()) {
+                                self.assets.insert(url.to_string(), format!("mp:{path}"));
+                            }
+                        }
+                        // (One Discord didn't give back stays out, not asked again.)
+                        for u in pair {
+                            self.assets.entry(u.clone()).or_default();
                         }
                     }
+                    Err(e) => {
+                        log::info!("soundcloud: Discord didn't take the pictures: {e:#}");
+                        self.assets_failed_at = Some(Instant::now());
+                        break;
+                    }
                 }
-                Err(e) => log::info!("soundcloud: Discord didn't take the pictures: {e:#}"),
-            }
-            // (Not asked again for this track: a picture Discord refused stays out.)
-            for u in &urls {
-                self.assets.entry(u.clone()).or_default();
             }
             if self.assets.len() > 4 * KEPT {
                 self.assets.clear();
