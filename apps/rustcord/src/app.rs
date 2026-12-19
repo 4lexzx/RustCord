@@ -3232,7 +3232,7 @@ impl RustCord {
                 let people: Vec<Id> = self.store.channels[&ch].recipients.iter().map(|u| u.id).collect();
                 self.store.voice.insert(ch, vec![people[0]]);
                 self.store.voice_flags.entry((ch, people[0])).or_default().streaming = true;
-                self.calls.insert(ch, crate::voice_call::DmCall { ringing: vec![people[1]] });
+                self.calls.insert(ch, crate::voice_call::DmCall { ringing: vec![people[1]], region: None });
             }
             self.current_guild = None;
             self.select_channel(group);

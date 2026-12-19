@@ -182,7 +182,27 @@ pub struct GoLiveUi {
     pub picking: Option<Picking>,
     /// The call's "Show New Message Previews".
     pub message_previews: MessagePreviews,
+    /// The pass (`cumulative_pass_nr`) in which the call last showed a stream you
+    /// watch; in any other the focused one plays in the picture-in-picture window.
+    pub stream_shown_pass: u64,
+    /// The picture-in-picture window's corner, and how far a drag has moved it.
+    pub pip_corner: PipCorner,
+    pub pip_drag: Option<egui::Vec2>,
 }
+
+/// Where the picture-in-picture window sits: a corner of the app, as in Discord
+/// (bottom right until it's dragged elsewhere).
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub enum PipCorner {
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    #[default]
+    BottomRight,
+}
+
+/// The picture-in-picture window's width (16:9).
+const PIP_WIDTH: f32 = 320.0;
 
 /// Go Live while the desktop's screen picker is open (Linux): Discord hears of the stream
 /// only once something is chosen, so cancelling the picker leaves nothing behind. Dropping
@@ -556,7 +576,13 @@ impl RustCord {
         };
         let key = stream_key(guild, channel, me);
         log::info!("go live: requesting {key}");
-        self.backend.send(Command::StreamCreate { guild, channel });
+        // As web: the stream asks for the call's own region (a server channel's Region
+        // Override, a DM call's region); the backend falls back to the closest measured.
+        let region = match guild {
+            Some(_) => self.store.channels.get(&channel).and_then(|c| c.rtc_region.clone()),
+            None => self.calls.get(&channel).and_then(|c| c.region.clone()),
+        };
+        self.backend.send(Command::StreamCreate { guild, channel, region });
         self.golive_ui.own_stage = false;
         self.go_live = Some(GoLive {
             key,
@@ -1042,6 +1068,7 @@ impl RustCord {
         let strip = 118.0_f32.min(area.height() * 0.24);
         let stage = Rect::from_min_max(area.min, pos2(area.right(), area.bottom() - strip - 12.0));
         let cell = self.paint_stream(ui, t, stage, focused, self.watching.len() > 1);
+        self.golive_ui.stream_shown_pass = ctx.cumulative_pass_nr();
         if cell.double_clicked {
             self.toggle_watch_fullscreen(focused);
         }
@@ -1207,15 +1234,11 @@ impl RustCord {
         self.voice_ui.changed();
     }
 
-    /// Whether the user panel's Share Your Screen lists the streams you watch
-    /// (Discord's "Stop Watching — name"): any, unless the only one is on the stage.
+    /// Whether Share Your Screen lists the streams you watch (Discord's "Stop
+    /// Watching — name"): whenever there are any. (The call's red button stays
+    /// Disconnect while you watch, as in Discord.)
     pub fn offers_stop_watching(&self) -> bool {
-        let staged = (!self.golive_ui.stream_grid).then(|| self.focused_watch().map(|w| w.streamer)).flatten();
-        match self.watching.as_slice() {
-            [] => false,
-            [only] => staged != Some(only.streamer),
-            _ => true,
-        }
+        !self.watching.is_empty()
     }
 
     /// Those rows: each stream you watch, with whose it is.
@@ -1260,6 +1283,89 @@ impl RustCord {
 
     pub fn watch_is_fullscreen(&self, streamer: Id) -> bool {
         self.watching.iter().any(|w| w.streamer == streamer && w.fullscreen)
+    }
+
+    /// Discord's picture-in-picture: while the call isn't on screen (another
+    /// channel, a server's page…), the focused stream keeps playing in a small
+    /// window in a corner of the app. Click it to go back to the call, drag it to
+    /// another corner, right-click for the stream's menu (Stop Watching is there).
+    pub fn watching_pip_ui(&mut self, ctx: &egui::Context) {
+        if self.golive_ui.stream_shown_pass == ctx.cumulative_pass_nr() || self.watching.iter().any(|w| w.fullscreen) {
+            return;
+        }
+        let Some(streamer) = self.focused_watch().map(|w| w.streamer) else { return };
+        self.refresh_frames(ctx);
+        let Some(w) = self.watching.iter().find(|w| w.streamer == streamer) else { return };
+        let (tex, size, channel) = (w.frame.clone(), w.size, w.channel);
+        let screen = ctx.screen_rect();
+        let pip = vec2(PIP_WIDTH.min(screen.width() * 0.4), PIP_WIDTH.min(screen.width() * 0.4) * 9.0 / 16.0);
+        // Clear of the title bar above and the message box below.
+        let (left, right) = (screen.left() + 16.0, screen.right() - 16.0 - pip.x);
+        let (top, bottom) = (screen.top() + 48.0, screen.bottom() - 80.0 - pip.y);
+        let corner = match self.golive_ui.pip_corner {
+            PipCorner::TopLeft => pos2(left, top),
+            PipCorner::TopRight => pos2(right, top),
+            PipCorner::BottomLeft => pos2(left, bottom),
+            PipCorner::BottomRight => pos2(right, bottom),
+        };
+        let at = corner + self.golive_ui.pip_drag.unwrap_or(egui::Vec2::ZERO);
+        let gid = self.store.channels.get(&channel).and_then(|c| c.guild_id);
+        let name = self.store.nick_in(gid, Some(channel), streamer).or_else(|| self.store.users.get(&streamer).map(|u| u.display_name().to_string())).unwrap_or_default();
+        let (mut open, mut menu_at, mut drag, mut dropped) = (false, None, None, false);
+        egui::Area::new(egui::Id::new("watch_pip")).order(Order::Middle).movable(false).fixed_pos(at).show(ctx, |ui| {
+            let (rect, resp) = ui.allocate_exact_size(pip, Sense::click_and_drag());
+            let cursor = if resp.dragged() { CursorIcon::Grabbing } else { CursorIcon::PointingHand };
+            let resp = resp.on_hover_cursor(cursor);
+            let p = ui.painter();
+            p.rect_filled(rect.translate(vec2(0.0, 4.0)).expand(2.0), 10.0, Color32::from_black_alpha(90));
+            p.rect_filled(rect, 8.0, Color32::BLACK);
+            match &tex {
+                Some(tex) => {
+                    let scale = (rect.width() / size.0.max(1) as f32).min(rect.height() / size.1.max(1) as f32);
+                    let video = Rect::from_center_size(rect.center(), vec2(size.0 as f32, size.1 as f32) * scale);
+                    egui::Image::new((tex.id(), video.size())).rounding(Rounding::same(8.0)).paint_at(ui, video);
+                }
+                None => {
+                    p.text(rect.center(), Align2::CENTER_CENTER, SCREEN, icon_font(24.0), Color32::from_gray(140));
+                }
+            }
+            paint_live(p, pos2(rect.left() + 8.0, rect.top() + 16.0), 10.0);
+            if resp.hovered() || resp.dragged() {
+                p.rect_stroke(rect, 8.0, Stroke::new(1.0_f32, crate::style::rgba(255, 255, 255, 60)));
+                let g = p.layout_no_wrap(name, bold_font(12.0), Color32::WHITE);
+                let label = Rect::from_min_size(pos2(rect.left() + 8.0, rect.bottom() - 8.0 - 20.0), vec2(g.size().x + 14.0, 20.0));
+                p.rect_filled(label, 6.0, Color32::from_black_alpha(170));
+                p.galley(pos2(label.left() + 7.0, label.center().y - g.size().y / 2.0), g, Color32::WHITE);
+            }
+            if resp.dragged() {
+                drag = Some(resp.drag_delta());
+            }
+            dropped = resp.drag_stopped();
+            open = resp.clicked();
+            if resp.secondary_clicked() {
+                menu_at = resp.interact_pointer_pos();
+            }
+        });
+        if let Some(delta) = drag {
+            self.golive_ui.pip_drag = Some(self.golive_ui.pip_drag.unwrap_or(egui::Vec2::ZERO) + delta);
+        }
+        if dropped {
+            // Into the corner nearest to where it was let go.
+            let centre = at + pip / 2.0;
+            self.golive_ui.pip_corner = match (centre.x < screen.center().x, centre.y < screen.center().y) {
+                (true, true) => PipCorner::TopLeft,
+                (false, true) => PipCorner::TopRight,
+                (true, false) => PipCorner::BottomLeft,
+                (false, false) => PipCorner::BottomRight,
+            };
+            self.golive_ui.pip_drag = None;
+        }
+        if let Some(at) = menu_at {
+            self.toggle_voice_menu(crate::ui::voice_menu::VoiceMenuKind::Stream(streamer), Rect::from_min_size(at, vec2(1.0, 1.0)));
+        }
+        if open {
+            self.open_call_view_for(channel);
+        }
     }
 
     /// Full screen: the picture over everything, Esc (or double-click) to leave.

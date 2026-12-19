@@ -527,7 +527,8 @@ impl RustCord {
         let mut tiles = self.call_tile_data(channel, gid);
         let ctx = ui.ctx().clone();
         let own_stream = self.own_stream_texture(&ctx);
-        // The streams you watch play in their tiles, but for the one on the stage.
+        // The streams you watch play in their tiles, the one on the stage too (a tile
+        // without its picture looked like the streamer's own a second time).
         let on_stage = (!self.golive_ui.stream_grid).then(|| self.focused_watch().map(|w| w.streamer)).flatten();
         let watched: Vec<(Id, Option<egui::TextureHandle>)> =
             self.watching.iter().filter(|w| w.channel == channel).map(|w| (w.streamer, w.frame.clone())).collect();
@@ -540,8 +541,15 @@ impl RustCord {
             } else if tile.me {
                 tile.preview = own_stream.clone();
             } else if let Some((_, frame)) = watched.iter().find(|(s, _)| *s == tile.id) {
+                tile.preview = frame.clone();
+                // On screen here: no picture-in-picture window for it.
+                self.golive_ui.stream_shown_pass = ctx.cumulative_pass_nr();
+                // Until its first picture: Discord's preview of it, as the tile had before.
+                if frame.is_none() {
+                    tile.stream_preview = self.stream_preview(&crate::golive::stream_key(gid, channel, tile.id));
+                }
+                // The stage's stream has its sound and options in the bar.
                 if Some(tile.id) != on_stage {
-                    tile.preview = frame.clone();
                     tile.stream_muted = frame.is_some().then(|| self.watch_muted(tile.id));
                 }
             } else {
@@ -911,9 +919,13 @@ impl RustCord {
         group(ui, g2);
         let slot = |i: usize| Rect::from_min_size(pos2(g2.left() + pad + i as f32 * (btn + gap), cy - 20.0), vec2(btn, btn));
         let live = self.go_live.is_some();
-        let can_share = live || self.can_go_live();
+        // A stream you watch on the stage: Discord's button is "Stop Watching" then.
+        let staged = (!self.golive_ui.stream_grid).then(|| self.focused_watch().map(|w| w.streamer)).flatten();
+        let can_share = live || staged.is_some() || self.can_go_live();
         let (fill, hover, tip) = if live {
             (crate::golive::LIVE_RED, crate::golive::LIVE_RED.lerp_to_gamma(Color32::BLACK, 0.15), "Stop Streaming")
+        } else if staged.is_some() {
+            (overlay(0.2), overlay(0.24), "Stop Watching")
         } else {
             let tip = if can_share {
                 "Share Your Screen"
@@ -928,6 +940,8 @@ impl RustCord {
         if sr.clicked() {
             if live {
                 self.stop_go_live();
+            } else if let Some(streamer) = staged {
+                self.stop_watch(streamer);
             } else {
                 self.open_share_picker();
             }
@@ -948,16 +962,13 @@ impl RustCord {
         }
         x = g2.right() + 12.0;
 
-        // Hang up (or, while watching a stream, stop watching).
+        // Hang up: Disconnect, also while you watch a stream, as in Discord (Stop
+        // Watching is in Share Your Screen's menu and in the stream's own).
         let end = Rect::from_min_size(pos2(x, cy - 25.0), vec2(hang_w, 50.0));
         let red = Color32::from_rgb(210, 45, 57);
         // The focused stream gets the bar's volume and full screen.
         let focused = self.focused_watch().map(|w| (w.streamer, w.volume, w.fullscreen, w.muted));
-        if focused.is_some() {
-            if round_button(ui, end, egui::Id::new("call_stop_watching"), red, red.lerp_to_gamma(Color32::BLACK, 0.15), crate::style::icon::CLOSE, 20.0, Color32::WHITE, "Stop Watching").clicked() {
-                self.stop_watching();
-            }
-        } else if round_button(ui, end, egui::Id::new("call_hang_up"), red, red.lerp_to_gamma(Color32::BLACK, 0.15), HANG_UP, 24.0, Color32::WHITE, "Disconnect").clicked() && !self.stage_disconnect_prompt() {
+        if round_button(ui, end, egui::Id::new("call_hang_up"), red, red.lerp_to_gamma(Color32::BLACK, 0.15), HANG_UP, 24.0, Color32::WHITE, "Disconnect").clicked() && !self.stage_disconnect_prompt() {
             self.leave_voice();
         }
         ui.painter().rect_stroke(end, 12.0, Stroke::new(1.0_f32, SECTION_BORDER));

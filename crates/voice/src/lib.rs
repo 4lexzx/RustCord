@@ -48,6 +48,7 @@ mod mic;
 mod mic_sound;
 mod mixer;
 mod presentation;
+mod regions;
 mod screen;
 mod settings;
 mod stats;
@@ -86,6 +87,7 @@ use zeroize::Zeroizing;
 
 pub use audio::call_input_level_db;
 pub use ogg_opus::{OPUS_RATE, OggOpus};
+pub use regions::{RegionLatency, RegionServers, rank_regions};
 pub use voice_message::{Recorder as VoiceMessageRecorder, Recording as VoiceMessage, Source as VoiceMessageSource, Status as VoiceMessageStatus};
 pub(crate) use presentation::{PlaybackFrame, Presentation};
 pub use settings::{

@@ -250,7 +250,8 @@ pub enum Command {
     /// Op 8 by name: members whose username / nickname starts with `query`.
     SearchMembers { guild: Id, query: String },
     /// Go Live, op 18: ask to stream in this call.
-    StreamCreate { guild: Option<Id>, channel: Id },
+    /// `region`: the channel's Region Override, or the DM call's region.
+    StreamCreate { guild: Option<Id>, channel: Id, region: Option<String> },
     /// Op 20: ask to watch this stream.
     StreamWatch(String),
     /// Op 19: stop streaming / watching this stream.
@@ -879,17 +880,25 @@ async fn run(mut rx: UnboundedReceiver<Command>, base: Emitter) {
     let mut suppressed = false;
     // Your camera is on in the call (voice states say so: `self_video`).
     let mut video_on = false;
+    // The voice regions closest to this PC, measured as Discord's desktop app measures
+    // them (see `rtc_regions`).
+    let regions = crate::rtc_regions::Regions::default();
     let voice_state = |guild: Option<Id>, channel: Option<Id>, mute: bool, deaf: bool, video: bool| {
-        serde_json::json!({
-            "op": 4,
-            "d": {
-                "guild_id": guild.map(|g| g.to_string()),
-                "channel_id": channel.map(|c| c.to_string()),
-                "self_mute": mute,
-                "self_deaf": deaf,
-                "self_video": video,
-            }
-        })
+        let mut d = serde_json::json!({
+            "guild_id": guild.map(|g| g.to_string()),
+            "channel_id": channel.map(|c| c.to_string()),
+            "self_mute": mute,
+            "self_deaf": deaf,
+            "self_video": video,
+        });
+        // As the desktop app: in every join or update while in a channel, once measured,
+        // so Discord starts the call in the region that answers fastest, not the one its
+        // IP guess picks (#36). A leave carries none.
+        if let Some(preferred) = regions.preferred().filter(|_| channel.is_some()) {
+            d["preferred_region"] = serde_json::json!(preferred.first());
+            d["preferred_regions"] = serde_json::json!(preferred);
+        }
+        serde_json::json!({ "op": 4, "d": d })
     };
     // Per-person volumes (and local mutes as 0), applied to every call.
     let mut user_volumes: std::collections::HashMap<u64, f32> = std::collections::HashMap::new();
@@ -949,6 +958,7 @@ async fn run(mut rx: UnboundedReceiver<Command>, base: Emitter) {
                 if let Some(g) = gateway.take() {
                     let _ = g.send(GatewayCommand::Shutdown);
                 }
+                regions.stop();
                 if let Some(h) = registry.take() {
                     h.abort();
                 }
@@ -1002,7 +1012,7 @@ async fn run(mut rx: UnboundedReceiver<Command>, base: Emitter) {
                     let em = em.clone();
                     presence.lock().map(|mut p| p.start(gtx.clone(), move || em.emit(Event::CustomStatusExpired))).unwrap_or_default()
                 };
-                let (em2, http2, presence2) = (em.clone(), http.clone(), presence.clone());
+                let (em2, http2, presence2, regions2) = (em.clone(), http.clone(), presence.clone(), regions.clone());
                 tokio::spawn(async move {
                     log::info!("gateway: connecting");
                     let emit = move |e: GatewayEvent| {
@@ -1018,6 +1028,7 @@ async fn run(mut rx: UnboundedReceiver<Command>, base: Emitter) {
                         if let GatewayEvent::Dispatch { name, data } = &e {
                             if name == "READY" {
                                 settings_from_ready(data, &presence2, &http2, &em2);
+                                regions2.on_connection_open(http2.plain_client().clone());
                             }
                         }
                         em2.emit(Event::Gateway(e));
@@ -1792,12 +1803,15 @@ async fn run(mut rx: UnboundedReceiver<Command>, base: Emitter) {
                     em.emit(Event::GuildProfile { guild, result });
                 });
             }
-            Command::StreamCreate { guild, channel } => {
+            Command::StreamCreate { guild, channel, region } => {
                 if let Some(g) = &gateway {
                     let kind = if guild.is_some() { "guild" } else { "call" };
+                    // As web's STREAM_START: the channel's Region Override (or the DM call's
+                    // region), else the measured closest region.
+                    let region = region.or_else(|| regions.preferred().and_then(|p| p.into_iter().next()));
                     let _ = g.send(GatewayCommand::Send(serde_json::json!({
                         "op": 18,
-                        "d": { "type": kind, "guild_id": guild.map(|g| g.to_string()), "channel_id": channel.to_string(), "preferred_region": null }
+                        "d": { "type": kind, "guild_id": guild.map(|g| g.to_string()), "channel_id": channel.to_string(), "preferred_region": region }
                     })));
                 }
             }
@@ -1907,6 +1921,7 @@ async fn run(mut rx: UnboundedReceiver<Command>, base: Emitter) {
                 if let Some(g) = gateway.take() {
                     let _ = g.send(GatewayCommand::Shutdown);
                 }
+                regions.stop();
                 if let Ok(mut p) = presence.lock() {
                     p.stop();
                 }
@@ -1919,6 +1934,7 @@ async fn run(mut rx: UnboundedReceiver<Command>, base: Emitter) {
                 if let Some(g) = gateway.take() {
                     let _ = g.send(GatewayCommand::Shutdown);
                 }
+                regions.stop();
                 if let Ok(mut p) = presence.lock() {
                     p.stop();
                 }
