@@ -1,6 +1,5 @@
 //! Port of Vencord's OpenInApp: Spotify, Steam and TIDAL links open in their
-//! apps instead of the browser. RustCord starts the app (Windows only so
-//! far); which links have one, and their address there, is decided here.
+//! apps instead of the browser. Only validated page identifiers reach custom schemes.
 
 use crate::{Plugin, PluginMeta, PluginSettings, SettingDef};
 use url::Url;
@@ -14,7 +13,7 @@ impl Plugin for OpenInApp {
         PluginMeta {
             id: ID,
             name: "OpenInApp",
-            description: "On Windows, opens Spotify, Steam and TIDAL links in their apps when they are installed, instead of in your browser.",
+            description: "Open links in their apps",
             authors: &["RustCord", "EpicSkydex"],
             vencord_equivalent: Some("OpenInApp"),
             default_enabled: false,
@@ -23,9 +22,9 @@ impl Plugin for OpenInApp {
 
     fn settings(&self) -> Vec<SettingDef> {
         vec![
-            SettingDef::bool("spotify", "Spotify", "Open Spotify links in the Spotify app.", true),
-            SettingDef::bool("steam", "Steam", "Open Steam links in the Steam app.", true),
-            SettingDef::bool("tidal", "TIDAL", "Open TIDAL links in the TIDAL app.", true),
+            SettingDef::bool("spotify", "Spotify", "", true),
+            SettingDef::bool("steam", "Steam", "", true),
+            SettingDef::bool("tidal", "TIDAL", "", true),
         ]
     }
 }
@@ -34,26 +33,86 @@ impl Plugin for OpenInApp {
 /// is switched on. Links come from other people, so only what is known to be
 /// a plain page of theirs is passed on.
 pub fn app_uri(link: &str, settings: &PluginSettings) -> Option<String> {
+    // Check before URL normalisation can erase controls, credentials,
+    // Unicode lookalikes, backslashes or dot segments.
+    if link.len() > 4096
+        || !link.bytes().all(|b| b.is_ascii_graphic())
+        || link.contains(['\\', '@', '%', '"'])
+    {
+        return None;
+    }
+    let (_, rest) = link.split_once("://")?;
+    if rest.starts_with('/')
+        || rest
+            .split(['?', '#'])
+            .next()?
+            .split('/')
+            .any(|p| matches!(p, "." | ".."))
+    {
+        return None;
+    }
     let url = Url::parse(link).ok()?;
-    if !matches!(url.scheme(), "http" | "https") || !url.username().is_empty() || url.password().is_some() || url.port().is_some() {
+    if !matches!(url.scheme(), "http" | "https")
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.port().is_some()
+    {
         return None;
     }
     match url.host_str()? {
-        "store.steampowered.com" | "steamcommunity.com" | "help.steampowered.com" | "s.team" if settings.bool("steam") => {
-            let escapes = url.as_str().to_ascii_lowercase();
-            let plain = !["%00", "%0a", "%0d", "%22"].iter().any(|e| escapes.contains(e)) && !escapes.contains(['"', '\\', '`']);
-            plain.then(|| format!("steam://openurl/{url}"))
+        host @ ("store.steampowered.com" | "steamcommunity.com") if settings.bool("steam") => {
+            let mut parts = url
+                .path()
+                .strip_prefix('/')?
+                .trim_end_matches('/')
+                .split('/');
+            let kind = parts.next()?;
+            let id = parts.next()?;
+            match (host, kind, parts.next()) {
+                ("store.steampowered.com", "app", slug)
+                    if slug.is_none_or(valid_id) && parts.next().is_none() && decimal(id) => {}
+                ("steamcommunity.com", "profiles", None) if decimal(id) => {}
+                ("steamcommunity.com", "id", None) if valid_id(id) => {}
+                _ => return None,
+            }
+            Some(format!("steam://openurl/https://{host}/{kind}/{id}"))
         }
         "open.spotify.com" | "play.spotify.com" if settings.bool("spotify") => {
-            let (kind, id) = media(&url, &["track", "album", "artist", "playlist", "episode", "show", "user", "audiobook"])?;
+            let (kind, id) = media(
+                &url,
+                &[
+                    "track",
+                    "album",
+                    "artist",
+                    "playlist",
+                    "episode",
+                    "show",
+                    "user",
+                    "audiobook",
+                ],
+            )?;
             Some(format!("spotify:{kind}:{id}"))
         }
         "tidal.com" | "listen.tidal.com" if settings.bool("tidal") => {
-            let (kind, id) = media(&url, &["track", "album", "artist", "playlist", "video", "mix"])?;
+            let (kind, id) = media(
+                &url,
+                &["track", "album", "artist", "playlist", "video", "mix"],
+            )?;
             Some(format!("tidal://{kind}/{id}"))
         }
         _ => None,
     }
+}
+
+fn decimal(id: &str) -> bool {
+    id.bytes().all(|b| b.is_ascii_digit()) && id.parse::<u64>().is_ok_and(|n| n > 0)
+}
+
+fn valid_id(id: &str) -> bool {
+    (1..=128).contains(&id.len())
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
 }
 
 /// The kind and id in a `/track/123` path, also behind a language
@@ -65,7 +124,7 @@ fn media<'a>(url: &'a Url, kinds: &[&str]) -> Option<(&'a str, &'a str)> {
         kind = parts.next()?;
     }
     let id = parts.next()?;
-    let known = kinds.contains(&kind) && parts.next().is_none() && id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'));
+    let known = kinds.contains(&kind) && parts.next().is_none() && valid_id(id);
     known.then_some((kind, id))
 }
 
@@ -81,10 +140,27 @@ mod tests {
     fn pages_with_an_app_get_its_address() {
         assert!(!OpenInApp.meta().default_enabled);
         for (link, uri) in [
-            ("https://open.spotify.com/track/ABC?si=x", "spotify:track:ABC"),
-            ("https://open.spotify.com/intl-de/album/ABC", "spotify:album:ABC"),
+            (
+                "https://open.spotify.com/track/ABC?si=x",
+                "spotify:track:ABC",
+            ),
+            (
+                "https://open.spotify.com/intl-de/album/ABC",
+                "spotify:album:ABC",
+            ),
             ("https://tidal.com/browse/track/123", "tidal://track/123"),
-            ("https://store.steampowered.com/app/123", "steam://openurl/https://store.steampowered.com/app/123"),
+            (
+                "https://steamcommunity.com/id/name_1?x=1",
+                "steam://openurl/https://steamcommunity.com/id/name_1",
+            ),
+            (
+                "https://steamcommunity.com/profiles/123/",
+                "steam://openurl/https://steamcommunity.com/profiles/123",
+            ),
+            (
+                "https://store.steampowered.com/app/123/Name/?redirect=evil#foo",
+                "steam://openurl/https://store.steampowered.com/app/123",
+            ),
         ] {
             assert_eq!(app_uri(link, &settings()).as_deref(), Some(uri));
         }
@@ -102,6 +178,17 @@ mod tests {
             "https://open.spotify.com/",
             "https://s.team/%0A",
             "https://store.steampowered.com/%22",
+            "https://store.steampowered.com/app/1%2f2",
+            "https://store.steampowered.com/app/1%00",
+            "https://store.steampowered.com/app/1\\evil",
+            "https://store.steampowered.com/app/1\n",
+            "https://@steamcommunity.com/id/a",
+            "https://ｓteamcommunity.com/id/a",
+            "https://steamcommunity.com/id/../profiles/1",
+            "https://steamcommunity.com/id/a/more",
+            "https://steamcommunity.com/profiles/name",
+            "https://store.steampowered.com/app/abc",
+            "https://store.steampowered.com/login",
             "steam://run/1",
             "file:///track/1",
         ] {
@@ -111,7 +198,12 @@ mod tests {
 
     #[test]
     fn an_app_can_be_switched_off() {
-        let off = PluginSettings::new(OpenInApp.settings(), [("spotify".to_string(), crate::SettingValue::Bool(false))].into_iter().collect());
+        let off = PluginSettings::new(
+            OpenInApp.settings(),
+            [("spotify".to_string(), crate::SettingValue::Bool(false))]
+                .into_iter()
+                .collect(),
+        );
         assert_eq!(app_uri("https://open.spotify.com/track/1", &off), None);
         assert!(app_uri("https://tidal.com/track/1", &off).is_some());
     }
