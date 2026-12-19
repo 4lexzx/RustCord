@@ -139,7 +139,7 @@ const RECHECK: Duration = Duration::from_secs(15);
 const KEPT: usize = 64;
 
 /// A track as SoundCloud describes it.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Track {
     pub title: String,
     /// The artist (the label's name for it, else the uploader's).
@@ -429,10 +429,10 @@ impl Looker {
         }
     }
 
-    /// The cover and SoundCloud's logo as Discord pictures (`mp:` paths),
-    /// asked for once each.
+    /// The cover, SoundCloud's logo and the pause badge as Discord pictures
+    /// (`mp:` paths), asked for once each.
     async fn pictures(&mut self, http: &discord::Http, app: &str, t: &Track) -> HashMap<String, String> {
-        let urls: Vec<String> = t.artwork_at("t500x500").into_iter().chain(self.site.as_ref().and_then(|s| s.logo.clone())).collect();
+        let urls: Vec<String> = t.artwork_at("t500x500").into_iter().chain(self.site.as_ref().and_then(|s| s.logo.clone())).chain([pause_badge()]).collect();
         let wanted: Vec<&String> = urls.iter().filter(|u| !self.assets.contains_key(*u)).collect();
         if !wanted.is_empty() {
             match http.request(reqwest::Method::POST, &format!("/applications/{app}/external-assets"), Some(json!({ "urls": wanted }))).await {
@@ -530,10 +530,17 @@ fn cut(s: &str) -> String {
     s.chars().take(128).collect()
 }
 
+/// The small picture on the cover while a song is paused: the ⏸ emoji
+/// (Twemoji's, as RustCord draws emoji).
+fn pause_badge() -> String {
+    crate::emoji::twemoji_png("\u{23F8}")
+}
+
 /// The presence activity: "Listening to SoundCloud", the title (linked to
-/// its page), the artist (linked to theirs), the time bar (none while
-/// paused), and with the application the cover, SoundCloud's logo ("Paused"
-/// on it while paused) and "Listen on SoundCloud".
+/// its page), the artist (linked to theirs), the time bar, and with the
+/// application the cover, SoundCloud's logo on it and "Listen on
+/// SoundCloud". Paused: no time bar, and ⏸ ("Paused") instead of the logo
+/// (the logo still, if Discord didn't take the ⏸ picture).
 fn activity(p: &Player, track: Option<&Track>, since_ms: u64, now_ms: u64, assets: &HashMap<String, String>, logo: Option<&str>) -> Value {
     let title = track.map_or(p.title.as_str(), |t| t.title.as_str());
     let artist = track.map_or(p.artist.as_str(), |t| t.artist.as_str());
@@ -557,9 +564,11 @@ fn activity(p: &Player, track: Option<&Track>, since_ms: u64, now_ms: u64, asset
     if let Some(cover) = t.artwork_at("t500x500") {
         pictures["large_image"] = json!(cover);
     }
-    if let Some(logo) = logo {
-        pictures["small_image"] = json!(logo);
-        pictures["small_text"] = json!(if p.playing { "SoundCloud" } else { "Paused" });
+    let pause = pause_badge();
+    let badge = if p.playing { logo.map(|l| (l, "SoundCloud")) } else { assets.contains_key(&pause).then_some((pause.as_str(), "Paused")).or(logo.map(|l| (l, "Paused"))) };
+    if let Some((image, text)) = badge {
+        pictures["small_image"] = json!(image);
+        pictures["small_text"] = json!(text);
     }
     let mut a = json!({
         "type": 2, "details": cut(title), "state": cut(artist), "details_url": t.url,
@@ -687,5 +696,23 @@ mod tests {
         let paused = activity(&p, None, 500, 11_000, &none, None);
         assert_eq!((paused["details"].as_str(), paused.get("timestamps")), (Some("Outro"), None));
         assert!(!same(Some(&a), Some(&paused)));
+    }
+
+    #[test]
+    fn a_paused_song_shows_the_pause_badge_instead_of_the_logo() {
+        let mut p = chrome("Midnight City", "M83", "", true);
+        let t = Track { title: "Midnight City".into(), artist: "M83".into(), url: "https://soundcloud.com/m83/midnight-city".into(), ..Default::default() };
+        let logo = "https://a-v2.sndcdn.com/logo.png";
+        let mut assets = HashMap::from([(logo.to_string(), "mp:external/logo".to_string())]);
+        let badge = |p: &Player, assets: &HashMap<String, String>| {
+            let a = activity(p, Some(&t), 0, 1000, assets, Some(logo));
+            (a["assets"]["small_image"].as_str().map(String::from), a["assets"]["small_text"].as_str().map(String::from))
+        };
+        assert_eq!(badge(&p, &assets), (Some("mp:external/logo".into()), Some("SoundCloud".into())));
+        // Paused, and Discord didn't take the ⏸ picture: the logo, saying so.
+        p.playing = false;
+        assert_eq!(badge(&p, &assets), (Some("mp:external/logo".into()), Some("Paused".into())));
+        assets.insert(pause_badge(), "mp:external/pause".into());
+        assert_eq!(badge(&p, &assets), (Some("mp:external/pause".into()), Some("Paused".into())));
     }
 }
