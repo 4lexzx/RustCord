@@ -29,6 +29,7 @@ mod text_replace;
 pub mod translate;
 pub mod ui_plugins;
 mod unindent;
+pub mod voice_chat_double_click;
 pub mod voice_messages;
 
 pub use always_trust::AlwaysTrust;
@@ -59,6 +60,7 @@ pub use text_replace::TextReplace;
 pub use translate::Translate;
 pub use ui_plugins::{CallTimer, Dock, ReadAllNotificationsButton, ShowMeYourName, TypingIndicator};
 pub use unindent::Unindent;
+pub use voice_chat_double_click::VoiceChatDoubleClick;
 pub use voice_messages::VoiceMessages;
 
 use crate::Plugin;
@@ -98,5 +100,6 @@ pub fn builtin() -> Vec<Box<dyn Plugin>> {
         Box::new(MicSoundboard),
         Box::new(VoiceMessages),
         Box::new(OpenInApp),
+        Box::new(VoiceChatDoubleClick),
     ]
 }
