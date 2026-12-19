@@ -464,6 +464,8 @@ pub struct Alert<'a> {
     action: Button<'a>,
     order: Order,
     enter: bool,
+    /// Only the action, across the card (Discord's alerts with one "Okay").
+    alone: bool,
 }
 
 /// The card's width inside its 1 px edge, and its padding.
@@ -474,7 +476,13 @@ impl<'a> Alert<'a> {
     /// `title` (shown as given: translate it first), with Cancel and
     /// `action` (drawn `Md`, as wide as Cancel).
     pub fn new(id: &'a str, title: &'a str, action: Button<'a>) -> Self {
-        Self { id, title, subtitle: None, cancel: "Cancel", action, order: Order::Foreground, enter: false }
+        Self { id, title, subtitle: None, cancel: "Cancel", action, order: Order::Foreground, enter: false, alone: false }
+    }
+
+    /// No Cancel: the action alone, across the card.
+    pub fn alone(mut self) -> Self {
+        self.alone = true;
+        self
     }
 
     /// Text under the title (shown as given, like the title).
@@ -536,10 +544,15 @@ impl<'a> Alert<'a> {
                 ui.add_space(24.0);
             }
             let (foot, _) = ui.allocate_exact_size(vec2(ALERT_W, 40.0 + ALERT_PAD), Sense::hover());
-            let bw = (inner - 8.0) / 2.0;
-            let no = Rect::from_min_size(pos2(foot.left() + ALERT_PAD, foot.top()), vec2(bw, 40.0));
-            answer.cancel |= Button::secondary(self.cancel).show_at(ui, t, no, Id::new((self.id, "cancel"))).clicked();
-            answer.confirm |= self.action.size(Size::Md).show_at(ui, t, no.translate(vec2(bw + 8.0, 0.0)), ok_id).clicked();
+            if self.alone {
+                let ok = Rect::from_min_size(pos2(foot.left() + ALERT_PAD, foot.top()), vec2(inner, 40.0));
+                answer.confirm |= self.action.size(Size::Md).show_at(ui, t, ok, ok_id).clicked();
+            } else {
+                let bw = (inner - 8.0) / 2.0;
+                let no = Rect::from_min_size(pos2(foot.left() + ALERT_PAD, foot.top()), vec2(bw, 40.0));
+                answer.cancel |= Button::secondary(self.cancel).show_at(ui, t, no, Id::new((self.id, "cancel"))).clicked();
+                answer.confirm |= self.action.size(Size::Md).show_at(ui, t, no.translate(vec2(bw + 8.0, 0.0)), ok_id).clicked();
+            }
         });
         if self.enter {
             if answer.confirm || answer.cancel {

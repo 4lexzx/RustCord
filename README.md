@@ -436,7 +436,8 @@ Still stuck? [Report it](https://github.com/VRonGitHub/RustCord/issues/new?templ
 - Discord markdown: bold, italics, underline, strike, spoilers, quotes, lists, headings, subtext,
   masked links, mentions, custom emoji, `<t:…>` timestamps, and code blocks highlighted in
   Discord's colours (Rust, JS/TS, Python, the C family, Lua, shell, SQL, JSON/YAML/TOML, CSS, diff, HTML)
-- Images, files, embeds, stickers, forwarded messages, polls, and an audio player for attachments
+- Images, files, embeds, stickers, forwarded messages, polls, and an audio player for attachments;
+  Spotify links drawn as Spotify's player, which only loads when you press play
 - Emoji (Twemoji, jumbo emoji), reactions, and emoji, GIF and sticker pickers
 - Uploads by button, drag and drop or paste (screenshots, copied pictures and files); pasted text
   too long for one message goes as message.txt
@@ -471,15 +472,24 @@ Still stuck? [Report it](https://github.com/VRonGitHub/RustCord/issues/new?templ
 
 - Voice channels and calls: mute, deafen, devices, volumes, Voice Isolation (noise suppression),
   echo cancellation (WebRTC's AEC3), ping stats and automatic rejoin
+- Calls start in the voice region closest to you: RustCord measures the regions as Discord's
+  desktop app does (Discord in a browser can't), and streams follow the channel's Region Override.
+  Voice playback adapts its delay to a jittery connection and rebuilds lost packets from the
+  next one when the sender includes a copy (Opus FEC)
 - Per-person volume (0–200 %) and local mute, plus server mute, deafen and disconnect with permissions
 - Camera video in calls
 - Go Live: share a screen or window at 720p, 1080p, 1440p or source quality, at 15, 30 or 60 fps
   as far as your Nitro or the server's boosts allow, with audio
   (Windows 10 version 2004 or newer, or Linux with PulseAudio or PipeWire); watch other people's
   streams, up to four at once, each playing in its tile, or one on the stage with the call below it
+- Games in exclusive fullscreen stay live in your stream on Windows: where Windows 11 can't capture
+  such a game (Minecraft Java on an NVIDIA GPU with two screens, for one) and the stream freezes,
+  RustCord makes the game's window one pixel taller while you stream it (Voice & Video → Fix Frozen
+  Fullscreen Games)
 - Soundboard: every server's sounds and Discord's, and you hear the ones others play
-- Push to Talk, and Toggle Mute / Toggle Deafen keybinds that work in any app, also on Mouse 4,
-  Mouse 5 or the middle button; an in-game voice overlay (both Windows)
+- Push to Talk (with Discord's sounds), and Toggle Mute / Toggle Deafen / Toggle Screen Share /
+  Toggle Streamer Mode keybinds that work in any app, also on Mouse 4, Mouse 5 or the middle
+  button; an in-game voice overlay (both Windows)
 - End-to-end encrypted calls (Discord's DAVE protocol)
 
 </details>
@@ -488,10 +498,16 @@ Still stuck? [Report it](https://github.com/VRonGitHub/RustCord/issues/new?templ
 <summary><b>👤 Profiles and presence</b></summary>
 
 - Profile cards and full profiles: banners, badges, pronouns, bios, roles, mutual friends and servers, connections
-- Names in role colours, role icons, server tags, avatar decorations, nameplates
+- Names in role colours (gradient and holographic ones too), role icons, server tags, avatar
+  decorations, nameplates
 - Statuses, custom statuses and activities; set your own from the account menu
 - Rich Presence: games that support Discord's RPC show up as your activity
 - Spotify: see what friends are playing, a Spotify controller and Listen Along
+- SoundCloud: the song a SoundCloud tab plays shows as your activity, with its cover and a
+  Listen on SoundCloud button, like Spotify's (Windows, Linux and macOS; Settings → Activity
+  Privacy)
+- Streamer Mode as in Discord: names cut to their first letter, personal information hidden,
+  and on by itself while OBS, XSplit and the like run
 - Profile editor for your main and server profiles (Settings → Profiles); Settings → Account →
   Account Standing; Settings → Nitro
 
@@ -502,12 +518,15 @@ Still stuck? [Report it](https://github.com/VRonGitHub/RustCord/issues/new?templ
 
 - Discord's Light, Ash, Dark and Onyx themes, your account's Nitro client theme, every Nitro
   gradient preset, and RGB, whose colours go round the hue wheel
-- UI Themes (Settings → Appearance): Classic, Discord's look, or macOS, with a see-through window
-  (Windows 11), a Dock-like server list and rounder controls
+- UI Themes (Settings → Appearance): Classic, Discord's look; macOS, with a see-through window
+  (Windows 11), a Dock-like server list and rounder controls; or Horizontal, with the server list
+  along the top, so the channels and chat get the full width
 - Discord's font (gg sans), icons and layout sizes, including a resizable sidebar
 - RustCord's menus and settings in all 32 of Discord's languages, following your account's
   language (Settings → Language & Time)
 - Vencord and BetterDiscord themes, a themes folder and wallpapers through [Rencord](#rencord)
+- High Performance Mode (Settings → Process Viewer) stops animations and moving pictures, for
+  slower PCs
 
 </details>
 
@@ -550,6 +569,7 @@ native hooks at the same points instead, and popular plugins are ported to them 
 | BetterGifPicker | BetterGifPicker | The GIF picker opens on your favourite GIFs instead of the trending page. |
 | ShowHiddenChannels | ShowHiddenChannels | Channels you can't see stay in the channel list with a lock; opening one shows a lock screen. Only what Discord already sent is used, nothing is fetched. |
 | FakeNitro | FakeNitro | Server emoji and stickers you can't use go out as links to their pictures (animated stickers as a GIF made on your PC; Lottie ones can't be faked), and such links are drawn as the real thing. Every Go Live resolution and frame rate can be picked; Discord still sets the bitrate. Others see links. |
+| CompressToFit | (none) | A file over your upload limit (10 MB without Nitro, more with Nitro or in a boosted server) is compressed on your PC to fit before it is sent, with a Cancel button: still pictures become JPEGs (transparent parts turn white) and, on Windows, videos become MP4s through Windows' own codecs. The file on disk stays as it is. |
 
 Plugins are switched on and configured in **⚙ → Rencord Plugins**, which has a search box.
 MessageLogger and ClearURLs start on; the rest start off. A plugin that crashes is turned off
@@ -629,6 +649,10 @@ hover bar with `hover_bar`), `start` and `stop`. Settings are declared with
 <summary><b>Everything RustCord connects to</b></summary>
 
 - discord.com and Discord's CDN
+- Discord's voice latency test, as Discord's desktop app runs it: 1–31 s after RustCord connects
+  and every 6 hours, it asks latency.discord.media for the nearest voice regions and pings the
+  test servers listed there (a few dozen small UDP packets), so calls start in the region that
+  answers fastest. No token or account data goes with it
 - jsDelivr, for the Twemoji images (it sees your IP address and which emoji are drawn)
 - the hosts of images, link previews and media players in messages (YouTube, Spotify, Twitch,
   Tenor and so on), as Discord's own client does, and hCaptcha or Cloudflare Turnstile
@@ -636,6 +660,12 @@ hover bar with `hover_bar`), `start` and `stop`. Settings are declared with
 - any theme URL you enter, and the stylesheets (`@import`) and wallpaper a theme names (https only)
 - Spotify's Web API, for the Spotify controller and Listen Along, with the Spotify token
   Discord keeps for your connected account
+- SoundCloud (soundcloud.com and api-v2.soundcloud.com), for the SoundCloud status (on by
+  default; Settings → Activity Privacy), **only while** a SoundCloud tab plays: RustCord reads
+  the public client ID from SoundCloud's home page, then searches for that tab's song (its
+  title and artist) to find its page and cover. A song is searched for only when its tab's
+  title or address shows it's SoundCloud's, so songs from other sites are never sent. No
+  account data goes with it
 - the RustCord registry, **only if you turn on** Settings → Data & Privacy → **Show that I use
   RustCord** (off by default). RustCord then says hello every few minutes with a SHA-256 of
   your user ID, which is what the RustCord badge is made from, and asks about the profiles you

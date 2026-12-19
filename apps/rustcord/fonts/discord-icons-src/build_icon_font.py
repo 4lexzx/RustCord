@@ -33,7 +33,7 @@ SEGOE = {
     0xE778: 'hang_up', 0xE8FA: 'invite', 0xE8C8: 'copy', 0xE71B: 'link',
     0xE74D: 'trash', 0xE8EC: 'id', 0xEA8F: 'bell', 0xE767: 'speaker',
     0xE995: 'soundboard', 0xF61F: 'waveform', 0xEC3B: 'signal', 0xE714: 'video',
-    0xE73E: 'check', 0xE735: 'star', 0xE72E: 'lock', 0xE7F4: 'screen',
+    0xE73E: 'check', 0xE735: 'star', 0xE734: 'star_outline', 0xE72E: 'lock', 0xE7F4: 'screen',
     0xEA18: 'shield', 0xE945: 'nitro', 0xE7BF: 'shop', 0xE787: 'calendar',
     0xE8B9: 'image', 0xE8A5: 'file', 0xE7E8: 'door_exit',
 }
@@ -64,7 +64,7 @@ FALLBACK = {
     0xE8A7: 'window_launch', 0xEA86: 'puzzle_piece', 0xE8BD: 'chat', 0xE8D6: 'music',
     0xE8B7: 'folder', 0xE7FC: 'game_controller', 0xE77B: 'user_circle', 0xE768: 'play',
     0xE769: 'pause', 0xE74F: 'speaker_x',
-    0xE707: 'pin', 0xE71D: 'apps', 0xE734: 'star', 0xE76B: ('chevron_down', 90),
+    0xE707: 'pin', 0xE71D: 'apps', 0xE76B: ('chevron_down', 90),
     0xE7B3: 'eye',
 }
 

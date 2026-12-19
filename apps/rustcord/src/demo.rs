@@ -191,6 +191,42 @@ fn demo_applications() -> Value {
     }])
 }
 
+/// Discord's default soundboard sounds (GET /soundboard-default-sounds).
+fn default_sounds() -> Value {
+    let sound = |id: u64, name: &str, emoji: &str| json!({ "sound_id": id.to_string(), "name": name, "volume": 1.0, "emoji_id": null, "emoji_name": emoji, "available": true });
+    json!([sound(1, "quack", "🦆"), sound(2, "airhorn", "🔊"), sound(3, "cricket", "🦗"), sound(4, "golf clap", "⛳"), sound(5, "sad horn", "🎺"), sound(6, "ba dum tss", "🥁")])
+}
+
+/// A server's soundboard (SOUNDBOARD_SOUNDS, the answer to gateway op 31).
+/// Rust Lounge has one sound it lost the boosts for, and a demo account
+/// without Nitro can't play Vencord Refugees' sounds in Rust Lounge's calls.
+fn guild_sounds(guild: u64) -> Value {
+    let sound = |id: u64, name: &str, emoji: &str, available: bool| {
+        json!({ "sound_id": id.to_string(), "name": name, "volume": 0.8, "emoji_id": null, "emoji_name": emoji, "guild_id": guild.to_string(), "available": available, "user_id": FERRIS.to_string() })
+    };
+    let sounds = match guild {
+        G_RUST => json!([sound(9001, "crab rave", "🦀", true), sound(9002, "it compiles", "✅", true), sound(9003, "borrow checker", "🚫", false)]),
+        G_VEN => json!([sound(9011, "plugin ping", "🔔", true), sound(9012, "theme reload", "🎨", true)]),
+        _ => json!([]),
+    };
+    json!({ "guild_id": guild.to_string(), "soundboard_sounds": sounds })
+}
+
+/// A demo sound's file: 0.6 s of silence (stereo 44.1 kHz WAV), so every
+/// sound decodes and plays without making a noise.
+fn silent_sound() -> Vec<u8> {
+    let data: u32 = 44_100 * 6 / 10 * 4;
+    let mut w = Vec::with_capacity(44 + data as usize);
+    for part in [&b"RIFF"[..], &(36 + data).to_le_bytes(), b"WAVEfmt ", &16u32.to_le_bytes(), &1u16.to_le_bytes(), &2u16.to_le_bytes()] {
+        w.extend_from_slice(part);
+    }
+    for part in [&44_100u32.to_le_bytes()[..], &(44_100u32 * 4).to_le_bytes(), &4u16.to_le_bytes(), &16u16.to_le_bytes(), b"data", &data.to_le_bytes()] {
+        w.extend_from_slice(part);
+    }
+    w.resize(44 + data as usize, 0);
+    w
+}
+
 /// Dev aid for the Nitro pages: `RUSTCORD_DEV_NITRO=2` (a Nitro
 /// subscriber) or `ru` (a payment method in Russia, where purchases are paused).
 fn demo_nitro() -> Option<String> {
@@ -1317,6 +1353,9 @@ pub async fn run(mut rx: UnboundedReceiver<Command>, em: Emitter) {
                     em.emit(Event::Messages { channel, page, result: Ok(msgs) });
                 });
             }
+            Command::FetchBytes(url) if url.starts_with("https://cdn.discordapp.com/soundboard-sounds/") => {
+                em.emit(Event::Bytes { url, result: Ok(Arc::from(silent_sound())) });
+            }
             Command::FetchBytes(url) => {
                 let result = state
                     .files
@@ -1334,6 +1373,9 @@ pub async fn run(mut rx: UnboundedReceiver<Command>, em: Emitter) {
                     let id = ids.next();
                     let mut v = message(id, out.channel_id.0, ME, &out.content);
                     v["nonce"] = json!(out.nonce);
+                    if out.flags != 0 {
+                        v["flags"] = json!(out.flags);
+                    }
                     // Like Discord: replies carry the original, forwards carry a snapshot.
                     if let Some(r) = &out.message_reference {
                         let source = state.get(r.message_id);
@@ -1374,13 +1416,20 @@ pub async fn run(mut rx: UnboundedReceiver<Command>, em: Emitter) {
                                 .with_guessed_format()
                                 .ok()
                                 .and_then(|r| r.into_dimensions().ok());
-                            json!({
+                            let mut a = json!({
                                 "id": i.to_string(), "filename": u.filename, "size": bytes.len(),
                                 "description": u.description,
                                 "url": uri, "proxy_url": uri,
                                 "content_type": dims.map(|_| "image/png"),
                                 "width": dims.map(|d| d.0), "height": dims.map(|d| d.1),
-                            })
+                            });
+                            // A voice message's recording, as Discord describes it.
+                            if let Some(voice) = out.voice.as_ref().filter(|_| i == 0) {
+                                a["duration_secs"] = json!(voice.duration_secs);
+                                a["waveform"] = json!(voice.waveform);
+                                a["content_type"] = json!("audio/ogg");
+                            }
+                            a
                         })
                         .collect();
                     v["attachments"] = Value::Array(attachments);
@@ -1446,7 +1495,8 @@ pub async fn run(mut rx: UnboundedReceiver<Command>, em: Emitter) {
             }
             Command::FetchTheme(url) => spawn_theme_fetch(client.clone(), url, em.clone()),
             Command::FetchThemeImports { quick, generation, css } => crate::backend::spawn_theme_imports(client.clone(), quick, generation, css, em.clone()),
-            Command::FetchWallpaper(url) => crate::backend::spawn_wallpaper_fetch(client.clone(), url, em.clone()),
+            Command::FetchWallpaper { url, backdrop, view } => crate::backend::spawn_wallpaper_fetch(client.clone(), url, backdrop, view, em.clone()),
+            Command::FetchSpotifyPage(src) => crate::backend::spawn_spotify_page(client.clone(), src, em.clone()),
             Command::FetchTextPreview(url) => {
                 // The demo's text attachments: a Rust file and some Markdown.
                 let text = if url.ends_with(".md") { DEMO_NOTES } else { DEMO_SOURCE };
@@ -1570,7 +1620,15 @@ pub async fn run(mut rx: UnboundedReceiver<Command>, em: Emitter) {
                 em.emit(Event::Quests(Err("Quests come from Discord, so they need a real account (this is the demo).".into())));
             }
             Command::FetchShop => em.emit(Event::Shop(Err("The Shop comes from Discord, so it needs a real account (this is the demo).".into()))),
-            Command::VoiceConnect { .. } | Command::VoiceDisconnect | Command::VoiceMoved(_) | Command::VoiceSelfState { .. } | Command::VoiceSuppress(_) | Command::Camera(_) | Command::SpotifyPoll { .. } | Command::VoiceUserVolume { .. } | Command::VoiceBitrate(_) | Command::GatewaySend(_) | Command::RpcUser(_) | Command::RpcActivities(_) | Command::DetectedGame(_) | Command::FetchDetectables(_) | Command::PresenceSettings(_) => {}
+            // (No call audio in the demo: the sound stops here, decoded.)
+            Command::VoiceMicSound(sound) => log::info!("demo: a soundboard sound for the mic arrived ({} samples, {} ms)", sound.len(), sound.len() / 48),
+            // Servers' soundboard sounds (op 31), asked for when the soundboard opens.
+            Command::GatewaySend(v) if v["op"] == 31 => {
+                for guild in v["d"]["guild_ids"].as_array().into_iter().flatten().filter_map(|g| g.as_str()?.parse::<u64>().ok()) {
+                    dispatch(&em, "SOUNDBOARD_SOUNDS", guild_sounds(guild));
+                }
+            }
+            Command::VoiceConnect { .. } | Command::VoiceDisconnect | Command::VoiceMoved(_) | Command::VoiceSelfState { .. } | Command::VoiceSuppress(_) | Command::Camera(_) | Command::SpotifyPoll { .. } | Command::SoundCloud { .. } | Command::VoiceUserVolume { .. } | Command::VoiceBitrate(_) | Command::GatewaySend(_) | Command::RpcUser(_) | Command::RpcActivities(_) | Command::DetectedGame(_) | Command::FetchDetectables(_) | Command::PresenceSettings(_) => {}
             Command::VoiceState { .. } => em.emit(Event::Error("Voice needs a real account (this is the demo).".into())),
             // Who reacted (the reaction tooltip).
             Command::Api { tag, .. } if tag.starts_with("remove-attachment:") => {
@@ -1608,8 +1666,9 @@ pub async fn run(mut rx: UnboundedReceiver<Command>, em: Emitter) {
                 em.emit(Event::Api { tag, result: Ok(Value::Null) });
                 dispatch(&em, "RELATIONSHIP_UPDATE", json!({ "id": id, "type": 1, "nickname": nickname }));
             }
-            // Saving account settings (the server list after a drag, …): kept locally.
-            Command::Api { tag, path, body: Some(_), .. } if path == "/users/@me/settings-proto/1" => em.emit(Event::Api { tag, result: Ok(json!({})) }),
+            // Saving account settings (the server list after a drag, favourite
+            // GIFs, …): kept locally.
+            Command::Api { tag, path, body: Some(_), .. } if path == "/users/@me/settings-proto/1" || path == "/users/@me/settings-proto/2" => em.emit(Event::Api { tag, result: Ok(json!({})) }),
             // Your linked accounts (Settings → Connections, and the /fortnite,
             // /spotify, /roblox… commands).
             Command::Api { tag, path, body: None, .. } if path.ends_with("/application-command-index") => {
@@ -1727,6 +1786,10 @@ pub async fn run(mut rx: UnboundedReceiver<Command>, em: Emitter) {
             Command::Api { tag, path, .. } if path.starts_with("/stickers/") || path.starts_with("/sticker-packs?") => {
                 em.emit(Event::Api { tag, result: sticker_api(&path) });
             }
+            // The soundboard: Discord's sounds, and playing one to the call.
+            Command::Api { tag, path, .. } if path == "/soundboard-default-sounds" => em.emit(Event::Api { tag, result: Ok(default_sounds()) }),
+            Command::Api { tag, path, .. } if path.ends_with("/send-soundboard-sound") => em.emit(Event::Api { tag, result: Ok(Value::Null) }),
+            Command::ApiRaw { tag, path, .. } if path.ends_with("/send-soundboard-sound") => em.emit(Event::Api { tag, result: Ok(json!({ "status": 204, "body": null })) }),
             Command::ApiGetsPaced(gets) => {
                 for (tag, _) in gets {
                     em.emit(Event::Api { tag, result: Err("Needs a real account (this is the demo).".into()) });

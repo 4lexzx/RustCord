@@ -13,6 +13,7 @@
 //!   press play; Spotify and Apple Music links get their players too.
 
 use super::chat::{fit, spoiler_colors, UiAction};
+use super::gif_star::StarGif;
 use super::sensitive::Cover;
 use crate::app::RustCord;
 use crate::style::{bold_font, icon, icon_font, overlay};
@@ -39,13 +40,17 @@ fn media_url(m: &EmbedMedia) -> String {
 /// much again on the GPU, for a picture drawn 400 px (or 80 px) wide.
 /// GIFs keep their own file (so they play), as does anything not on the proxy.
 fn media_sized(ui: &Ui, m: &EmbedMedia, w: f32, h: f32) -> String {
+    media_sized_at(ui.ctx().pixels_per_point(), m, w, h)
+}
+
+/// [`media_sized`] at `ppp` pixels per point.
+fn media_sized_at(ppp: f32, m: &EmbedMedia, w: f32, h: f32) -> String {
     let url = media_url(m);
     let path = url.split(['?', '#']).next().unwrap_or(&url).to_ascii_lowercase();
     let proxied = url.starts_with("https://media.discordapp.net/") || (url.starts_with("https://images-ext-") && url.contains(".discordapp.net/"));
     if !proxied || path.ends_with(".gif") || url.contains("width=") {
         return url;
     }
-    let ppp = ui.ctx().pixels_per_point();
     let (pw, ph) = ((w * ppp).ceil().max(1.0) as u32, (h * ppp).ceil().max(1.0) as u32);
     // (Never bigger than the picture is.)
     if m.width.is_some_and(|nw| nw <= pw) && m.height.is_some_and(|nh| nh <= ph) {
@@ -197,6 +202,10 @@ fn play_pill(ui: &mut Ui, center: egui::Pos2, id: egui::Id, play: bool, external
 /// The pointer is on something that opens a provider's player: tell the app
 /// (with since when), so it can get the webview ready before the click.
 fn hint_player(ctx: &egui::Context) {
+    // (High Performance Mode: no webview until the click.)
+    if super::high_performance() {
+        return;
+    }
     let (id, pass, now) = (egui::Id::new("embed_view_warm"), ctx.cumulative_pass_nr(), ctx.input(|i| i.time));
     let since = ctx.data(|d| d.get_temp::<(u64, f64)>(id)).filter(|(p, _)| p + 1 >= pass).map_or(now, |(_, since)| since);
     ctx.data_mut(|d| d.insert_temp(id, (pass, since)));
@@ -214,7 +223,7 @@ fn icon_pt(c: egui::Pos2, size: f32, x: f32, y: f32) -> egui::Pos2 {
 
 /// Discord's play icon: a filled 15 × 18 triangle with soft corners, 1 px
 /// right of the middle of its 24 px box (the icon font only has an outline).
-fn play_triangle(painter: &egui::Painter, c: egui::Pos2, size: f32, color: Color32) {
+pub(super) fn play_triangle(painter: &egui::Painter, c: egui::Pos2, size: f32, color: Color32) {
     let corners = [icon_pt(c, size, 6.0, 3.0), icon_pt(c, size, 21.0, 12.0), icon_pt(c, size, 6.0, 21.0)];
     let r = 1.75 * size / 24.0;
     let mut points = Vec::with_capacity(15);
@@ -402,11 +411,13 @@ impl RustCord {
             };
             let r = ui.add(egui::Image::new(url).fit_to_exact_size(vec2(w, h)).rounding(8.0).sense(Sense::click()));
             super::note_media(ui, &r, &e.gif_url().unwrap_or_else(|| still.clone()), e.url.as_deref().unwrap_or(&media.url));
+            let (rect, id) = (r.rect, r.id);
             if r.on_hover_cursor(CursorIcon::PointingHand).clicked() {
                 let image = e.gif_url().unwrap_or_else(|| still.clone());
                 let link = e.url.clone().unwrap_or_else(|| media.url.clone());
                 actions.push(UiAction::View(crate::features::MediaView { image, video, link, size: Some((dw, dh)), file: None }));
             }
+            self.gif_star(ui, rect, id, || StarGif::of_gifv(e, parts.image), actions);
             return;
         }
         if parts.video.is_some() {
@@ -424,9 +435,11 @@ impl RustCord {
         let shown = media_sized(ui, img, w, h);
         let r = super::media_image(ui, super::anim(&shown), vec2(w, h), rounding, img.placeholder.as_deref());
         super::note_media(ui, &r, &url, &img.url);
+        let (rect, id) = (r.rect, r.id);
         if r.on_hover_cursor(CursorIcon::PointingHand).clicked() {
             actions.push(UiAction::View(crate::features::MediaView { image: url, video: None, link: img.url.clone(), size: Some((dw, dh)), file: None }));
         }
+        self.gif_star(ui, rect, id, || StarGif::of_picture(img), actions);
     }
 
     /// An embed's video: RustCord's player when Discord proxies the file,
@@ -448,7 +461,7 @@ impl RustCord {
         let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
         ui.painter().rect_filled(rect, rounding, Color32::BLACK);
         if self.embed_playing(key) {
-            self.report_player(ui, key, rect);
+            self.report_player(ui, key, rect, rounding);
             return;
         }
         if let Some(p) = &parts.poster {
@@ -471,30 +484,44 @@ impl RustCord {
 
     /// Tell the app where this frame's player box is (it moves the webview
     /// there after the frame), and whether anything is drawn over it.
-    fn report_player(&self, ui: &Ui, key: crate::embed_view::Key, rect: Rect) {
+    fn report_player(&self, ui: &Ui, key: crate::embed_view::Key, rect: Rect, rounding: f32) {
         let on_top = [rect.center(), rect.left_top() + vec2(2.0, 2.0), rect.right_bottom() - vec2(2.0, 2.0)]
             .iter()
             .all(|p| !ui.clip_rect().contains(*p) || ui.ctx().layer_id_at(*p).map_or(true, |l| l == ui.layer_id()));
-        let place = crate::app::PlayerPlace { key, rect, clip: ui.clip_rect(), on_top, pass: ui.ctx().cumulative_pass_nr() };
+        let place = crate::app::PlayerPlace { key, rect, clip: ui.clip_rect(), on_top, rounding, pass: ui.ctx().cumulative_pass_nr() };
         ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("embed_view_place"), place));
     }
 
     /// A Spotify / Apple Music link: a card the size of the service's player
-    /// (cover, title, artist) that becomes the real player when clicked. The
-    /// player is only loaded on that click, so music links cost nothing until
-    /// you play one.
+    /// that becomes the real player when clicked. Spotify's is drawn as its
+    /// player looks (`spotify_card`); otherwise it shows the cover, title and
+    /// artist. The player is only loaded on that click.
     #[allow(clippy::too_many_arguments)]
     fn music_card(&self, ui: &mut Ui, m: &Message, idx: usize, e: &Embed, parts: &Parts, src: String, size: Vec2, bg: Color32, rounding: f32, actions: &mut Vec<UiAction>) {
         let key = (m.id, idx);
         let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
         let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
-        ui.painter().rect_filled(rect, rounding, bg);
         if self.embed_playing(key) {
-            self.report_player(ui, key, rect);
+            // Under the player, its smooth corners in its colours.
+            ui.painter().rect_filled(rect, rounding, self.spotify_card_background(&src).unwrap_or(bg));
+            self.report_player(ui, key, rect, rounding);
             return;
         }
+        ui.painter().rect_filled(rect, rounding, bg);
         if resp.hovered() {
             hint_player(ui.ctx());
+        }
+        if e.provider.as_ref().is_some_and(|p| p.name == "Spotify") {
+            let ppp = ui.ctx().pixels_per_point();
+            let cover = |w: f32| parts.thumbnail.or(parts.image).map(|c| media_sized_at(ppp, c, w, w));
+            if let Some((link, card_bg)) = self.spotify_player_card(ui, rect, key, e, &cover, &src, actions) {
+                match (link, &e.url) {
+                    (true, Some(url)) => actions.push(UiAction::OpenUrl(url.clone())),
+                    _ if resp.clicked() => actions.push(UiAction::PlayEmbed { key, channel: m.channel_id, src, bg: card_bg }),
+                    _ => {}
+                }
+                return;
+            }
         }
         let compact = size.y <= 100.0;
         let pad = if compact { 8.0 } else { 16.0 };
@@ -759,7 +786,7 @@ impl RustCord {
         // client theme; 4 px corners.
         let outline = Stroke::new(1.0_f32, t.border_subtle);
         let frame = Frame::none()
-            .fill(if t.layered() { t.bg_hover } else { t.surface_high })
+            .fill(t.card.unwrap_or(if t.layered() { t.bg_hover } else { t.surface_high }))
             .stroke(outline)
             .rounding(4.0)
             // Discord: 2 px of grid padding (+1 border) above the first part's 8 px margin.
@@ -1078,9 +1105,11 @@ impl RustCord {
             super::paint_cover(ui, r, &super::anim(&shown), rounding);
             let resp = ui.interact(r, ui.id().with(("gallery", i, &img.url)), Sense::click());
             super::note_media(ui, &resp, &url, &img.url);
+            let id = resp.id;
             if resp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
                 actions.push(UiAction::View(crate::features::MediaView { image: url, video: None, link: img.url.clone(), size: Some(dims(img, (400.0, 300.0))), file: None }));
             }
+            self.gif_star(ui, r, id, || StarGif::of_picture(img), actions);
             self.sensitive_eye(ui, r, &sens, actions);
         }
     }
@@ -1219,7 +1248,7 @@ impl RustCord {
                 let items: Vec<EmbedMedia> = c
                     .items
                     .iter()
-                    .map(|i| EmbedMedia { url: i.media.url.clone(), proxy_url: i.media.proxy_url.clone(), width: i.media.width, height: i.media.height, placeholder: None })
+                    .map(|i| EmbedMedia { url: i.media.url.clone(), proxy_url: i.media.proxy_url.clone(), width: i.media.width, height: i.media.height, placeholder: None, flags: 0 })
                     .collect();
                 let mask = self.sensitive_mask(m);
                 let covers: Vec<Cover> = c.items.iter().map(|i| self.component_cover(m, &i.media, mask)).collect();
@@ -1353,7 +1382,7 @@ impl RustCord {
                 .show(ui, |ui| {
                     ui.set_width(w - 2.0);
                     ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
-                    egui::ScrollArea::vertical().max_height(list_h - 2.0).show(ui, |ui| {
+                    crate::ui::scroll::vertical().max_height(list_h - 2.0).show(ui, |ui| {
                         ui.set_width(w - 2.0);
                         if options.is_empty() {
                             let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::hover());
@@ -1530,14 +1559,15 @@ impl RustCord {
                         let username = user.map_or("", |x| x.username.as_str());
                         let shown = member.nick.as_deref().or(user.map(|x| x.display_name())).unwrap_or_default();
                         if let Some(r) = rank(&[shown, username]).filter(|_| !shown.is_empty()) {
-                            found.push((r, shown.to_string(), *u));
+                            let label = member.nick.as_deref().map(String::from).or_else(|| user.map(|x| crate::streamer::name(x).into_owned())).unwrap_or_default();
+                            found.push((r, label, *u));
                         }
                     }
                 }
                 None => {
                     for u in &ch.recipients {
                         if let Some(r) = rank(&[u.display_name(), &u.username]) {
-                            found.push((r, u.display_name().to_string(), u.id));
+                            found.push((r, crate::streamer::name(u).into_owned(), u.id));
                         }
                     }
                 }

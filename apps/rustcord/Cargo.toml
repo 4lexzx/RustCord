@@ -9,6 +9,7 @@ rust-version.workspace = true
 [dependencies]
 discord = { path = "../../crates/discord" }
 rencord = { path = "../../crates/rencord" }
+nowplaying = { path = "../../crates/nowplaying" }
 voice = { path = "../../crates/voice" }
 chrono = "0.4"
 # The PC's time zone for the client identity (already in the graph through chrono).
@@ -137,6 +138,9 @@ ab_glyph = "0.2"
 # Video decoding (Media Foundation), the spell checker and COM helpers.
 windows = { version = "0.58", features = [
     "Foundation_Numerics",
+    # CompressToFit's video conversion: Windows' own transcoder (src/compress/video.rs).
+    "Media_Transcoding", "Media_MediaProperties", "Storage_FileProperties", "Storage_Streams",
+    "Win32_System_WinRT",
     "Win32_Foundation",
     # Windows' spell checker (the message box's spell checking).
     "Win32_Globalization",

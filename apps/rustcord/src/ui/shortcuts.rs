@@ -790,7 +790,6 @@ impl RustCord {
                     if let Some(c) = self.current_channel.and_then(|c| self.store.channels.get(&c)) {
                         let g = c.guild_id.map_or_else(|| "@me".to_string(), |g| g.to_string());
                         ctx.copy_text(format!("https://discord.com/channels/{g}/{}", c.id));
-                        self.toast(crate::i18n::tr("Link copied."), false);
                     }
                 }
                 Action::CreateServer => {
@@ -876,7 +875,7 @@ impl RustCord {
                 // Fixed, not "what's left": an area's first frame is laid out
                 // in egui's small default size, which would otherwise stick.
                 let list_h = body.1.min(max_h - header_h).max(120.0);
-                egui::ScrollArea::vertical()
+                crate::ui::scroll::vertical()
                     .id_salt("keyboard_combos_scroll")
                     .min_scrolled_height(list_h)
                     .max_height(list_h)

@@ -1789,7 +1789,7 @@ dependencies = [
 
 [[package]]
 name = "discord"
-version = "0.4.50-beta.3"
+version = "0.4.51-beta.1"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -4427,6 +4427,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "nowplaying"
+version = "0.4.51-beta.1"
+dependencies = [
+ "base64 0.22.1",
+ "log",
+ "serde_json",
+ "tokio",
+ "windows 0.58.0",
+ "windows-sys 0.59.0",
+ "x11rb",
+ "zbus 5.19.0",
+]
+
+[[package]]
+name = "nowplaying-mac-helper"
+version = "0.4.51-beta.1"
+dependencies = [
+ "base64 0.22.1",
+ "block2 0.6.2",
+ "libc",
+ "objc2 0.6.5",
+ "objc2-foundation 0.3.2",
+]
+
+[[package]]
 name = "num"
 version = "0.4.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5939,7 +5964,7 @@ checksum = "d6f6ff9a378485b298a5286656da665ba74413d36db0979633275d2e708145d4"
 
 [[package]]
 name = "rencord"
-version = "0.4.50-beta.3"
+version = "0.4.51-beta.1"
 dependencies = [
  "chrono",
  "discord",
@@ -6123,7 +6148,7 @@ dependencies = [
 
 [[package]]
 name = "rustcord"
-version = "0.4.50-beta.3"
+version = "0.4.51-beta.1"
 dependencies = [
  "ab_glyph",
  "arboard",
@@ -6153,6 +6178,7 @@ dependencies = [
  "lz4_flex",
  "memmap2",
  "mimalloc",
+ "nowplaying",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",
@@ -6184,7 +6210,7 @@ dependencies = [
 
 [[package]]
 name = "rustcord-setup"
-version = "0.4.50-beta.3"
+version = "0.4.51-beta.1"
 dependencies = [
  "ed25519-dalek",
  "embed-resource",
