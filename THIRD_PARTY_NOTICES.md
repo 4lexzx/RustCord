@@ -221,8 +221,11 @@ at that address and on [crates.io](https://crates.io/crates/fxtranslate). The mo
 Mozilla's [Firefox Translations models](https://github.com/mozilla/translations), also MPL-2.0. They
 are not in RustCord's download: `apps/rustcord/assets/translate/models.tsv` lists them (names, sizes
 and SHA-256s, from Mozilla's Remote Settings), and each is fetched the first time it's needed.
-Which language a message is in is told by [whatlang](https://github.com/greyblake/whatlang-rs) 0.18
-(MIT).
+Which language a message is in is told, as Firefox Translations tells it, by fastText's language
+identification model `lid.176.ftz` ([fastText](https://fasttext.cc/docs/en/language-identification.html),
+Meta, [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/)), fetched the same way from
+Mozilla's Remote Settings and run by RustCord's own reader (`apps/rustcord/src/translate/langid.rs`);
+when it can't be downloaded, by [whatlang](https://github.com/greyblake/whatlang-rs) 0.18 (MIT).
 
 ## Unicode CLDR (dates and language names)
 
@@ -238,6 +241,13 @@ Unicode, Inc. in the United States and other countries.
 The relative day words in `apps/rustcord/src/dates.rs` ("Today at", "gestern um", "ayer a las"…,
 which Discord web takes from moment.js) are copied from [Moment.js](https://momentjs.com)'s locale
 files, MIT licensed: Copyright (c) JS Foundation and other contributors.
+
+## mediaremote-adapter (the approach of the macOS Now Playing helper)
+
+`crates/nowplaying-mac-helper` reads macOS's Now Playing the way
+[mediaremote-adapter](https://github.com/ungive/mediaremote-adapter) does (BSD-3-Clause, by
+Jonas van den Berg and contributors): from inside Apple's `/usr/bin/perl`, with the MediaRemote
+function names it declares. The code is RustCord's own.
 
 ## Simple Icons
 
