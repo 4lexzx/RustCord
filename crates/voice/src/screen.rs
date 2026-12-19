@@ -396,19 +396,6 @@ pub(crate) fn source_size(id: SourceId) -> Result<(u32, u32), &'static str> {
     }
 }
 
-/// Whether the source is a window that is minimized now: it shows nothing until restored, so
-/// the wait for its first frame goes on.
-#[cfg(any(target_os = "windows", target_os = "macos"))]
-fn source_minimized(id: SourceId) -> bool {
-    #[cfg(target_os = "windows")]
-    return capture::source_minimized(id);
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = id;
-        false
-    }
-}
-
 /// A new source or quality for a running share (with the desktop's pick when the new source
 /// is Linux's portal), and where its outcome goes.
 type Change = (
@@ -795,7 +782,8 @@ fn encode_loop(
                 None
             }
             // A game picked from RustCord is minimized until the switch back to it.
-            Err(mpsc::RecvTimeoutError::Timeout) if source_minimized(settings.source) => {
+            #[cfg(target_os = "windows")]
+            Err(mpsc::RecvTimeoutError::Timeout) if capture::source_minimized(settings.source) => {
                 first_frame_deadline = Some(Instant::now() + Duration::from_secs(15));
                 None
             }

@@ -129,21 +129,45 @@ fn restored_size(window: &Window) -> Option<(u32, u32)> {
     };
     // SAFETY: `placement` is a correctly sized WINDOWPLACEMENT; a stale handle only fails.
     unsafe { GetWindowPlacement(hwnd, &mut placement) }.ok()?;
-    let rect = if placement.flags.contains(WPF_RESTORETOMAXIMIZED) {
-        let mut info = MONITORINFO {
-            cbSize: size_of::<MONITORINFO>() as u32,
-            ..Default::default()
-        };
-        // SAFETY: `info` is a correctly sized MONITORINFO; the nearest monitor always exists.
-        unsafe { GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut info) }
-            .as_bool()
-            .then_some(info.rcWork)?
-    } else {
-        placement.rcNormalPosition
+    let mut info = MONITORINFO {
+        cbSize: size_of::<MONITORINFO>() as u32,
+        ..Default::default()
     };
-    u32::try_from(rect.right - rect.left)
-        .ok()
-        .zip(u32::try_from(rect.bottom - rect.top).ok())
+    let normal = dimensions(placement.rcNormalPosition);
+    // SAFETY: the monitor query writes only to the sized local MONITORINFO.
+    if !unsafe { GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut info) }
+        .as_bool()
+    {
+        return normal;
+    }
+    restored_dimensions(
+        normal,
+        placement.flags.contains(WPF_RESTORETOMAXIMIZED),
+        dimensions(info.rcMonitor),
+        dimensions(info.rcWork),
+    )
+}
+
+fn restored_dimensions(
+    normal: Option<(u32, u32)>,
+    maximised: bool,
+    monitor: Option<(u32, u32)>,
+    work: Option<(u32, u32)>,
+) -> Option<(u32, u32)> {
+    // Placement has no exclusive-mode flag. Recognise the full monitor, including
+    // the temporary extra row used to unfreeze capture, before estimating from work.
+    if let (Some((w, h)), Some((width, height))) = (normal, monitor)
+        && w == width && (h == height || h.checked_sub(1) == Some(height))
+    {
+        return monitor;
+    }
+    if maximised { work.or(normal) } else { normal }
+}
+
+fn dimensions(rect: windows::Win32::Foundation::RECT) -> Option<(u32, u32)> {
+    let width = rect.right.checked_sub(rect.left)?;
+    let height = rect.bottom.checked_sub(rect.top)?;
+    (width > 0 && height > 0).then_some((width as u32, height as u32))
 }
 
 /// Monitors first, then visible titled windows, as Windows enumerates them.
@@ -214,8 +238,13 @@ pub(crate) fn source_size(id: SourceId) -> Result<(u32, u32), &'static str> {
 
 /// Whether the source is a minimized window, which Windows sends no frames for until it is
 /// restored.
+#[allow(unsafe_code)]
 pub(crate) fn source_minimized(id: SourceId) -> bool {
-    matches!(id, SourceId::Window(id) if find_window(id).is_ok_and(|window| minimized(&window)))
+    let SourceId::Window(id) = id else { return false };
+    let Ok(handle) = usize::try_from(id) else { return false };
+    // SAFETY: IsIconic returns false for a destroyed HWND. Query just this
+    // handle, without enumerating the desktop while waiting for the first frame.
+    unsafe { windows::Win32::UI::WindowsAndMessaging::IsIconic(HWND(handle as *mut _)) }.as_bool()
 }
 
 fn find_monitor(id: u64) -> Result<Monitor, &'static str> {
@@ -973,9 +1002,32 @@ mod tests {
         assert!(!stop.load(Ordering::Acquire), "the share ended by itself");
     }
 
+    #[test]
+    fn restored_size_respects_fullscreen_workaround() {
+        let full = Some((1920, 1080));
+        let work = Some((1920, 1040));
+        let normal = Some((800, 600));
+        assert_eq!(restored_dimensions(normal, false, full, work), normal);
+        assert_eq!(restored_dimensions(normal, true, full, work), work);
+        assert_eq!(restored_dimensions(full, true, full, work), full);
+        assert_eq!(restored_dimensions(Some((1920, 1081)), false, full, work), full);
+    }
+
+    #[test]
+    fn restored_dimensions_reject_invalid_rectangles() {
+        use windows::Win32::Foundation::RECT;
+        let mut rect = RECT { left: -1920, top: -20, right: 0, bottom: 1060 };
+        assert_eq!(dimensions(rect), Some((1920, 1080)));
+        rect.left = i32::MIN;
+        assert_eq!(dimensions(rect), None);
+        rect.left = 0;
+        assert_eq!(dimensions(rect), None);
+    }
+
     /// A minimized window is shared at the size it comes back at, not at its 160x28 icon.
     #[test]
     #[allow(unsafe_code)]
+    #[ignore = "opens a desktop window"]
     fn a_minimized_window_keeps_its_restored_size() {
         use windows::Win32::{
             Graphics::Gdi::{
