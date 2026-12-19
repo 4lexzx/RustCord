@@ -168,19 +168,26 @@ fn explicit_badge(painter: &egui::Painter, left_center: Pos2, c: &Colors) -> f32
     r.width() + 4.0
 }
 
-/// The "Preview" tag (a 30-second preview plays without a Spotify sign-in).
-fn preview_badge(ui: &Ui, painter: &egui::Painter, min: Pos2) {
-    let text = crate::i18n::tr("Preview");
-    let galley = ui.fonts(|f| f.layout_no_wrap(text.to_string(), bold_font(10.0), Color32::WHITE));
-    let r = Rect::from_min_size(min, vec2(galley.size().x + 12.0, 16.0));
-    painter.rect_filled(r, 3.0, Color32::from_black_alpha(140));
-    painter.galley(r.center() - galley.size() / 2.0, galley, Color32::WHITE);
+/// One of the player's tags ("Preview", the track's "E") at `min`, in the
+/// cover's darker colour; returns its width.
+fn tag(ui: &Ui, painter: &egui::Painter, min: Pos2, text: &str, min_w: f32, c: &Colors) -> f32 {
+    let galley = ui.fonts(|f| f.layout_no_wrap(text.to_string(), bold_font(10.0), c.text));
+    let r = Rect::from_min_size(min, vec2((galley.size().x + 12.0).max(min_w), 16.0));
+    painter.rect_filled(r, 2.0, c.tinted);
+    painter.galley(r.center() - galley.size() / 2.0, galley, c.text);
+    r.width()
 }
 
-/// The round white play button.
-fn play_button(painter: &egui::Painter, c: Pos2, radius: f32, hovered: bool) {
+/// The "Preview" tag (a 30-second preview plays without a Spotify sign-in);
+/// returns its width.
+fn preview_badge(ui: &Ui, painter: &egui::Painter, min: Pos2, c: &Colors) -> f32 {
+    tag(ui, painter, min, crate::i18n::tr("Preview"), 0.0, c)
+}
+
+/// The round white play button, its triangle cut out of it.
+fn play_button(painter: &egui::Painter, c: Pos2, radius: f32, hovered: bool, colors: &Colors) {
     painter.circle_filled(c, if hovered { radius * 1.04 } else { radius }, Color32::WHITE);
-    super::embeds::play_triangle(painter, c + vec2(radius * 0.04, 0.0), radius * 1.1, Color32::BLACK);
+    super::embeds::play_triangle(painter, c + vec2(radius * 0.04, 0.0), radius * 1.1, colors.background);
 }
 
 /// Spotify's "…" (more).
@@ -254,11 +261,14 @@ impl RustCord {
             link |= logo_at(pos2(right - 16.0, o.y + 16.0), 20.0);
             let x = o.x + if rect.width() >= 360.0 { 88.0 } else { 80.0 };
             line(ui, &painter, pos2(x, o.y + 22.0), &details.title, bold_font(14.0), c.text, right - 36.0 - x);
-            let badge = if details.explicit { explicit_badge(&painter, pos2(x, o.y + 40.0), &c) } else { 0.0 };
-            line(ui, &painter, pos2(x + badge, o.y + 40.0), &details.subtitle, FontId::proportional(13.0), c.subdued, right - 16.0 - x - badge);
-            preview_badge(ui, &painter, pos2(x, o.y + 56.0));
+            line(ui, &painter, pos2(x, o.y + 40.0), &details.subtitle, FontId::proportional(13.0), c.subdued, right - 16.0 - x);
+            // (The player's "E" is a tag after "Preview".)
+            let w = preview_badge(ui, &painter, pos2(x, o.y + 56.0), &c);
+            if details.explicit {
+                tag(ui, &painter, pos2(x + w + 4.0, o.y + 56.0), "E", 15.0, &c);
+            }
             let play = pos2(right - 27.0, o.y + 56.0);
-            play_button(&painter, play, 16.0, over(Rect::from_center_size(play, vec2(32.0, 32.0))));
+            play_button(&painter, play, 16.0, over(Rect::from_center_size(play, vec2(32.0, 32.0))), &c);
             dots(&painter, pos2(right - 70.0, o.y + 58.0), c.text);
             let add = pos2(right - 108.0, o.y + 58.0);
             add_icon(&painter, add, 10.0, c.text);
@@ -270,10 +280,10 @@ impl RustCord {
             link |= logo_at(pos2(right - 28.0, o.y + 28.0), 24.0);
             let x = o.x + 192.0;
             line(ui, &painter, pos2(x, o.y + 81.0), &details.title, bold_font(22.0), c.text, right - 16.0 - x);
-            preview_badge(ui, &painter, pos2(x, o.y + 105.0));
+            preview_badge(ui, &painter, pos2(x, o.y + 105.0), &c);
             line(ui, &painter, pos2(x + 54.0, o.y + 113.0), &details.subtitle, FontId::proportional(12.0), c.subdued, right - 16.0 - x - 54.0);
             link |= self.save_button(ui, &painter, pos2(x, o.y + 146.0), key, &c);
-            play_button(&painter, pos2(right - 34.0, o.y + 199.0), 15.0, over(Rect::from_center_size(pos2(right - 34.0, o.y + 199.0), vec2(30.0, 30.0))));
+            play_button(&painter, pos2(right - 34.0, o.y + 199.0), 15.0, over(Rect::from_center_size(pos2(right - 34.0, o.y + 199.0), vec2(30.0, 30.0))), &c);
             dots(&painter, pos2(right - 80.0, o.y + 199.0), c.text);
         } else {
             // An album, playlist or artist: the header, then the tracks.
@@ -295,12 +305,12 @@ impl RustCord {
             } else {
                 link |= self.save_button(ui, &painter, pos2(x, o.y + 121.0), key, &c);
             }
-            preview_badge(ui, &painter, o + vec2(16.0, 168.0));
+            preview_badge(ui, &painter, o + vec2(16.0, 168.0), &c);
             icon(ui, "spotify-previous", super::spotify_player::PREVIOUS, pos2(right - 160.0, o.y + 166.0), 16.0);
             icon(ui, "spotify-next", super::spotify_player::NEXT, pos2(right - 128.0, o.y + 166.0), 16.0);
             dots(&painter, pos2(right - 93.0, o.y + 166.0), c.text);
             let play = pos2(right - 40.0, o.y + 162.0);
-            play_button(&painter, play, 22.0, over(Rect::from_center_size(play, vec2(44.0, 44.0))));
+            play_button(&painter, play, 22.0, over(Rect::from_center_size(play, vec2(44.0, 44.0))), &c);
             // The tracks scroll inside the card, as in Spotify's player.
             if !details.tracks.is_empty() {
                 let inner = Rect::from_min_max(pos2(list.left(), list.top() + 8.0), pos2(list.right(), list.bottom() - 4.0));
@@ -337,6 +347,15 @@ impl RustCord {
         let w = line(ui, painter, left_center + vec2(36.0, 0.0), crate::i18n::tr("Save on Spotify"), FontId::proportional(14.0), c.text, 200.0);
         let r = Rect::from_min_size(pos2(left_center.x, left_center.y - 12.0), vec2(36.0 + w, 24.0));
         ui.interact(r, ui.id().with(("spotify_save", key)), Sense::click()).on_hover_cursor(CursorIcon::PointingHand).clicked()
+    }
+
+    /// The colour a Spotify link's card is drawn in (the real player loads
+    /// on it), once its page is here.
+    pub(super) fn spotify_card_background(&self, src: &str) -> Option<Color32> {
+        match self.spotify_pages.pages.get(src) {
+            Some(Page::Ready(d)) if !super::high_performance() => Some(d.colors.unwrap_or(PLAIN).background),
+            _ => None,
+        }
     }
 
     /// A Spotify player page arrived.

@@ -337,7 +337,7 @@ pub struct RustCord {
     pub embed_view: Option<crate::embed_view::EmbedView>,
     /// Where the last frame drew the playing embed's box (and the chat's
     /// visible area): the webview is moved there once that frame is shown.
-    pub pending_place: Option<(crate::embed_view::Key, egui::Rect, egui::Rect)>,
+    pub pending_place: Option<(crate::embed_view::Key, egui::Rect, egui::Rect, f32)>,
     /// A player the chat asked for; opened once its box has been laid out.
     pub embed_request: Option<EmbedRequest>,
     pub last_ack: Option<Instant>,
@@ -5631,6 +5631,8 @@ pub struct PlayerPlace {
     pub clip: egui::Rect,
     /// Nothing (a menu, a dialog, the image viewer) is drawn over it.
     pub on_top: bool,
+    /// The box's corner radius (the player gets the same corners).
+    pub rounding: f32,
     pub pass: u64,
 }
 
@@ -5732,17 +5734,17 @@ impl RustCord {
             }
             let key = v.playing.map(|(k, _)| k);
             let want = match place.filter(|p| Some(p.key) == key) {
-                Some(_) if v.fullscreen => Some((ctx.screen_rect(), ctx.screen_rect())),
-                Some(p) if p.on_top && EmbedView::in_view(p.rect, p.clip) => Some((p.rect, p.clip)),
+                Some(_) if v.fullscreen => Some((ctx.screen_rect(), ctx.screen_rect(), 0.0)),
+                Some(p) if p.on_top && EmbedView::in_view(p.rect, p.clip) => Some((p.rect, p.clip, p.rounding)),
                 _ => None,
             };
             match (want, key) {
                 // Not moved here: this frame isn't on screen yet, and the
                 // webview (a window of its own) would run ahead of the chat
                 // while scrolling. `update` moves it first thing next frame.
-                (Some((rect, clip)), Some(key)) => {
-                    if v.misplaced(rect, clip, ppp) {
-                        self.pending_place = Some((key, rect, clip));
+                (Some((rect, clip, rounding)), Some(key)) => {
+                    if v.misplaced(rect, clip, ppp, ctx.zoom_factor(), rounding) {
+                        self.pending_place = Some((key, rect, clip, rounding));
                         ctx.request_repaint();
                     }
                 }
@@ -5841,9 +5843,9 @@ impl eframe::App for RustCord {
         }
         // The provider player goes where the previous frame drew its box, now
         // that this frame is on screen (see `manage_players`).
-        if let Some((key, rect, clip)) = self.pending_place.take() {
+        if let Some((key, rect, clip, rounding)) = self.pending_place.take() {
             if let Some(v) = self.embed_view.as_mut().filter(|v| v.playing.is_some_and(|(k, _)| k == key)) {
-                v.place(rect, clip, ctx.pixels_per_point());
+                v.place(rect, clip, ctx.pixels_per_point(), ctx.zoom_factor(), rounding);
             }
         }
         #[cfg(target_os = "linux")]
