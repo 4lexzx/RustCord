@@ -441,9 +441,47 @@ fn paint_rtl_selection(ui: &Ui, slot: egui::layers::ShapeIdx, out: &egui::text_e
     }
 }
 
-/// Message-box layout: normal text, and for each emoji an invisible run one
-/// picture wide (the picture is painted on top by [`paint_composer_emoji`]).
-fn composer_layout(ui: &Ui, text: &str, font: FontId, color: Color32, wrap: f32) -> egui::text::LayoutJob {
+/// A mention pill's padding left and right of its name (Discord's `0 2px`).
+const PILL_PAD: f32 = 2.0;
+
+/// The mention pills in message-box text (see [`super::mentions::pill_spans`]),
+/// less any with an edge inside one of the `emoji`.
+fn composer_pills(text: &str, picked: &[crate::features::PickedMention], emoji: &[(usize, usize, String)]) -> Vec<(usize, usize, u32)> {
+    let mut pills = super::mentions::pill_spans(text, picked);
+    let inside = |i: usize| emoji.iter().any(|&(s, n, _)| s < i && i < s + n);
+    pills.retain(|&(s, n, _)| !inside(s) && !inside(s + n));
+    pills
+}
+
+/// What the keyboard treats as one thing in message-box text: emoji and
+/// mention pills, as (first char, chars), in order.
+fn composer_atoms(text: &str, picked: &[crate::features::PickedMention]) -> Vec<(usize, usize)> {
+    let emoji = composer_emoji_spans(text);
+    let mut atoms: Vec<(usize, usize)> = composer_pills(text, picked, &emoji).iter().map(|&(s, n, _)| (s, n)).collect();
+    atoms.extend(emoji.iter().map(|&(s, n, _)| (s, n)));
+    // (A pill before an emoji in it, so the whole pill is what's found.)
+    atoms.sort_unstable_by_key(|&(s, n)| (s, std::cmp::Reverse(n)));
+    atoms
+}
+
+/// A pill's colours: its role colour (`color`, 0 for none) on a tint of it,
+/// else Discord's mention blue on the accent, as [`role_chip`] draws them.
+fn pill_colors(t: &crate::style::Theme, color: u32) -> (Color32, Color32) {
+    let a = |c: Color32, alpha: f32| crate::style::rgba(c.r(), c.g(), c.b(), (alpha * 255.0).round() as u8);
+    if color != 0 {
+        let c = Color32::from_rgb((color >> 16) as u8, (color >> 8) as u8, color as u8);
+        return (c, a(c, 0.1));
+    }
+    let fg = t.brand_shade(if t.gradient.is_some() { Color32::from_rgb(187, 200, 255) } else { Color32::from_rgb(169, 187, 255) });
+    (fg, a(t.accent, 0.24))
+}
+
+/// Message-box layout: normal text; for each emoji an invisible run one
+/// picture wide (the picture is painted on top by [`paint_composer_emoji`]);
+/// and each mention pill in its colour, with room for its padding (its
+/// background is painted by [`paint_composer_pills`]). Pills are drawn here
+/// even when `color` is transparent for typing effects: nobody types one.
+fn composer_layout(ui: &Ui, t: &crate::style::Theme, text: &str, picked: &[crate::features::PickedMention], font: FontId, color: Color32, wrap: f32) -> egui::text::LayoutJob {
     let mut job = egui::text::LayoutJob::default();
     job.wrap.max_width = wrap;
     let normal = egui::TextFormat::simple(font.clone(), color);
@@ -455,29 +493,63 @@ fn composer_layout(ui: &Ui, text: &str, font: FontId, color: Color32, wrap: f32)
         ..Default::default()
     };
     let chars: Vec<char> = text.chars().collect();
-    let spans = composer_emoji_spans(text);
-    let (mut i, mut k) = (0, 0);
-    while i < chars.len() {
-        match spans.get(k) {
-            Some(&(s, n, _)) if s == i => {
-                // The gap goes before the (invisible) characters.
-                let span: String = chars[s..s + n].iter().collect();
-                job.append(&span, COMPOSER_EMOJI, hidden.clone());
-                i = s + n;
-                k += 1;
-            }
-            next => {
-                let end = next.map(|s| s.0).unwrap_or(chars.len());
-                let run: String = chars[i..end].iter().collect();
-                job.append(&run, 0.0, normal.clone());
-                i = end;
-            }
+    let emoji = composer_emoji_spans(text);
+    let pills = composer_pills(text, picked, &emoji);
+    // Runs end at every emoji's and pill's edges.
+    let mut cuts: Vec<usize> = emoji.iter().map(|&(s, n, _)| [s, s + n]).chain(pills.iter().map(|&(s, n, _)| [s, s + n])).flatten().collect();
+    cuts.push(chars.len());
+    cuts.sort_unstable();
+    cuts.dedup();
+    let pad = |i: usize| pills.iter().filter(|&&(s, n, _)| s == i || s + n == i).count() as f32 * PILL_PAD;
+    let mut i = 0;
+    for end in cuts {
+        if end <= i {
+            continue;
         }
+        let run: String = chars[i..end].iter().collect();
+        if emoji.iter().any(|&(s, _, _)| s == i) {
+            // The gap goes before the (invisible) characters.
+            job.append(&run, COMPOSER_EMOJI + pad(i), hidden.clone());
+        } else if let Some(&(_, _, c)) = pills.iter().find(|&&(s, n, _)| s <= i && i < s + n) {
+            let format = egui::TextFormat { font_id: crate::style::medium(font.size), color: pill_colors(t, c).0, line_height: Some(row_h), ..Default::default() };
+            job.append(&run, pad(i), format);
+        } else {
+            job.append(&run, pad(i), normal.clone());
+        }
+        i = end;
     }
     if job.sections.is_empty() {
         job.append("", 0.0, normal);
     }
     job
+}
+
+/// The backgrounds of the message box's mention pills, into `slot` (behind
+/// the text): on each row a pill is on, from its padding left of its first
+/// character to its padding right of its last, with Discord's 3 px corners.
+fn paint_composer_pills(ui: &Ui, t: &crate::style::Theme, slot: egui::layers::ShapeIdx, out: &egui::text_edit::TextEditOutput, text: &str, picked: &[crate::features::PickedMention]) {
+    let pills = composer_pills(text, picked, &composer_emoji_spans(text));
+    if pills.is_empty() {
+        return;
+    }
+    let mut shapes = Vec::new();
+    let mut row_start = 0;
+    for row in &out.galley.rows {
+        let row_end = row_start + row.glyphs.len();
+        for &(s, n, color) in &pills {
+            let (a, b) = (s.max(row_start), (s + n).min(row_end));
+            if a >= b {
+                continue;
+            }
+            let (x0, x1) = row.glyphs[a - row_start..b - row_start].iter().fold((f32::INFINITY, f32::NEG_INFINITY), |(x0, x1), g| (x0.min(g.pos.x), x1.max(g.pos.x + g.advance_width)));
+            let rect = Rect::from_min_max(pos2(x0 - PILL_PAD, row.rect.min.y), pos2(x1 + PILL_PAD, row.rect.max.y)).translate(out.galley_pos.to_vec2());
+            shapes.push(Shape::rect_filled(rect, 3.0, pill_colors(t, color).1));
+        }
+        row_start = row_end + usize::from(row.ends_with_newline);
+    }
+    if !shapes.is_empty() {
+        ui.painter().with_clip_rect(out.text_clip_rect.intersect(ui.clip_rect())).set(slot, Shape::Vec(shapes));
+    }
 }
 
 /// `text` with the code of every server invite link replaced by dots.
@@ -6229,15 +6301,16 @@ impl RustCord {
                 self.add_upload_bytes(ch, "message.txt".into(), text.into_bytes());
             }
         }
-        // An emoji is one thing to the keyboard, like Discord: Backspace / Delete
-        // beside one removes all of it (it's `<:name:id>`, or several code
-        // points, underneath), not one hidden character of it.
+        // An emoji or a mention pill is one thing to the keyboard, like
+        // Discord: Backspace / Delete beside one removes all of it (an emoji
+        // is `<:name:id>`, or several code points, underneath), not one
+        // character of it.
         let caret_before = TextEdit::load_state(ui.ctx(), id).and_then(|s| s.cursor.char_range());
         if let Some(at) = caret_before.filter(|r| focused && r.primary.index == r.secondary.index).map(|r| r.primary.index) {
-            let spans = composer_emoji_spans(&draft);
+            let spans = composer_atoms(&draft, &self.compose.picked);
             for (key, back) in [(Key::Backspace, true), (Key::Delete, false)] {
-                let hit = spans.iter().find(|(s, n, _)| *n > 1 && if back { *s < at && at <= s + n } else { *s <= at && at < s + n });
-                let Some(&(s, n, _)) = hit else { continue };
+                let hit = spans.iter().find(|(s, n)| *n > 1 && if back { *s < at && at <= s + n } else { *s <= at && at < s + n });
+                let Some(&(s, n)) = hit else { continue };
                 if ui.input_mut(|i| i.consume_key(Modifiers::NONE, key)) {
                     draft.replace_range(char_to_byte(&draft, s)..char_to_byte(&draft, s + n), "");
                     if let Some(mut st) = TextEdit::load_state(ui.ctx(), id) {
@@ -6348,8 +6421,9 @@ impl RustCord {
                         (fx_style.anim, fx_style.color) = (0, 0);
                     }
                     let text_color = if fx_style.active() { Color32::TRANSPARENT } else { t.text_normal };
+                    let picked = &self.compose.picked;
                     let mut layouter = |ui: &Ui, text: &str, wrap: f32| {
-                        let job = composer_layout(ui, text, FontId::proportional(text_px()), text_color, wrap);
+                        let job = composer_layout(ui, &t, text, picked, FontId::proportional(text_px()), text_color, wrap);
                         ui.fonts(|f| f.layout_job(job))
                     };
                     // Typing or pasting with nothing else focused goes back into
@@ -6370,7 +6444,9 @@ impl RustCord {
                     if recording {
                         ui.set_clip_rect(Rect::NOTHING);
                     }
-                    // Behind the text: the selection on right-to-left rows (below).
+                    // Behind the text: the mention pills' backgrounds, and the
+                    // selection on right-to-left rows (below).
+                    let pill_backgrounds = ui.painter().add(Shape::Noop);
                     let rtl_selection = ui.painter().add(Shape::Noop);
                     let mut out = TextEdit::multiline(&mut draft)
                         .id(id)
@@ -6387,12 +6463,13 @@ impl RustCord {
                         out.state.cursor.set_char_range(Some(range));
                         out.state.clone().store(ui.ctx(), id);
                     }
+                    paint_composer_pills(ui, &t, pill_backgrounds, &out, &draft, &self.compose.picked);
                     paint_rtl_selection(ui, rtl_selection, &out);
-                    // The caret never rests inside an emoji: an arrow key steps
-                    // over it, a click lands on its nearer side.
+                    // The caret never rests inside an emoji or a mention pill: an
+                    // arrow key steps over it, a click lands on its nearer side.
                     if let Some(r) = out.state.cursor.char_range() {
                         let p = r.primary.index;
-                        if let Some(&(s, n, _)) = composer_emoji_spans(&draft).iter().find(|(s, n, _)| *s < p && p < s + n) {
+                        if let Some(&(s, n)) = composer_atoms(&draft, &self.compose.picked).iter().find(|(s, n)| *s < p && p < s + n) {
                             let to = match caret_before.map(|c| c.primary.index) {
                                 Some(o) if o >= s + n => s,
                                 Some(o) if o <= s => s + n,
@@ -6414,7 +6491,8 @@ impl RustCord {
                     });
                     let fx = fx_guard.as_deref().map(|state| super::typing_fx::Fx { style: fx_style, state, now: ui.input(|i| i.time), motion: super::animating() });
                     if let Some(fx) = &fx {
-                        let skip: Vec<(usize, usize)> = composer_emoji_spans(&draft).iter().map(|(s, n, _)| (*s, *n)).collect();
+                        // (Emoji are pictures, and pills are drawn by the layout.)
+                        let skip = composer_atoms(&draft, &self.compose.picked);
                         // (The whole box, margins included: letters hop above their line.)
                         let painter = ui.painter().with_clip_rect(out.response.rect.intersect(ui.clip_rect()));
                         fx.paint(&painter, &out.galley, out.galley_pos, &skip, t.text_normal);
@@ -6424,7 +6502,10 @@ impl RustCord {
                             ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
                         }
                     }
-                    paint_composer_emoji(ui, &out, &draft, &|i| fx.as_ref().map_or(egui::Vec2::ZERO, |f| f.transform(i).0));
+                    // (An emoji in a pill stays still with it.)
+                    let pills = if fx.is_some() { composer_pills(&draft, &self.compose.picked, &composer_emoji_spans(&draft)) } else { Vec::new() };
+                    let in_pill = |i: usize| pills.iter().any(|&(s, n, _)| s <= i && i < s + n);
+                    paint_composer_emoji(ui, &out, &draft, &|i| fx.as_ref().filter(|_| !in_pill(i)).map_or(egui::Vec2::ZERO, |f| f.transform(i).0));
                     drop(fx);
                     drop(fx_guard);
                     // The placeholder, with any emoji in the channel's name drawn as
