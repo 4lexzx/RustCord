@@ -1789,7 +1789,7 @@ dependencies = [
 
 [[package]]
 name = "discord"
-version = "0.4.50"
+version = "0.4.51-beta.1"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -4428,7 +4428,7 @@ dependencies = [
 
 [[package]]
 name = "nowplaying"
-version = "0.4.50"
+version = "0.4.51-beta.1"
 dependencies = [
  "base64 0.22.1",
  "log",
@@ -4442,7 +4442,7 @@ dependencies = [
 
 [[package]]
 name = "nowplaying-mac-helper"
-version = "0.4.50"
+version = "0.4.51-beta.1"
 dependencies = [
  "base64 0.22.1",
  "block2 0.6.2",
@@ -5964,7 +5964,7 @@ checksum = "d6f6ff9a378485b298a5286656da665ba74413d36db0979633275d2e708145d4"
 
 [[package]]
 name = "rencord"
-version = "0.4.50"
+version = "0.4.51-beta.1"
 dependencies = [
  "chrono",
  "discord",
@@ -6148,7 +6148,7 @@ dependencies = [
 
 [[package]]
 name = "rustcord"
-version = "0.4.50"
+version = "0.4.51-beta.1"
 dependencies = [
  "ab_glyph",
  "arboard",
@@ -6210,7 +6210,7 @@ dependencies = [
 
 [[package]]
 name = "rustcord-setup"
-version = "0.4.50"
+version = "0.4.51-beta.1"
 dependencies = [
  "ed25519-dalek",
  "embed-resource",
