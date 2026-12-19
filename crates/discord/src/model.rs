@@ -1234,6 +1234,9 @@ pub struct Channel {
     /// Voice channels: how many people may be in it at once (0 = no limit).
     #[serde(deserialize_with = "null_default")]
     pub user_limit: u32,
+    /// Voice channels: the Region Override (`None`: Discord picks, "Automatic").
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rtc_region: Option<String>,
     pub position: i32,
     pub parent_id: Option<Id>,
     pub recipients: Vec<User>,

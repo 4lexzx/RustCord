@@ -471,6 +471,10 @@ Still stuck? [Report it](https://github.com/VRonGitHub/RustCord/issues/new?templ
 
 - Voice channels and calls: mute, deafen, devices, volumes, Voice Isolation (noise suppression),
   echo cancellation (WebRTC's AEC3), ping stats and automatic rejoin
+- Calls start in the voice region closest to you: RustCord measures the regions as Discord's
+  desktop app does (Discord in a browser can't), and streams follow the channel's Region Override.
+  Voice playback adapts its delay to a jittery connection and rebuilds lost packets from the
+  next one when the sender includes a copy (Opus FEC)
 - Per-person volume (0–200 %) and local mute, plus server mute, deafen and disconnect with permissions
 - Camera video in calls
 - Go Live: share a screen or window at 720p, 1080p, 1440p or source quality, at 15, 30 or 60 fps
@@ -635,6 +639,10 @@ hover bar with `hover_bar`), `start` and `stop`. Settings are declared with
 <summary><b>Everything RustCord connects to</b></summary>
 
 - discord.com and Discord's CDN
+- Discord's voice latency test, as Discord's desktop app runs it: 1–31 s after RustCord connects
+  and every 6 hours, it asks latency.discord.media for the nearest voice regions and pings the
+  test servers listed there (a few dozen small UDP packets), so calls start in the region that
+  answers fastest. No token or account data goes with it
 - jsDelivr, for the Twemoji images (it sees your IP address and which emoji are drawn)
 - the hosts of images, link previews and media players in messages (YouTube, Spotify, Twitch,
   Tenor and so on), as Discord's own client does, and hCaptcha or Cloudflare Turnstile
