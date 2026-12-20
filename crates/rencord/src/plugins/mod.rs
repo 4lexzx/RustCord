@@ -32,6 +32,7 @@ pub mod translate;
 pub mod ui_plugins;
 mod unindent;
 pub mod view_profile_picture;
+pub mod vencord_ui;
 pub mod voice_chat_double_click;
 pub mod voice_messages;
 
@@ -66,6 +67,9 @@ pub use translate::Translate;
 pub use ui_plugins::{CallTimer, Dock, ReadAllNotificationsButton, ShowMeYourName, TypingIndicator, TypingTweaks};
 pub use unindent::Unindent;
 pub use view_profile_picture::ViewProfilePicture;
+pub use vencord_ui::{
+    CharacterCounter, CopyFileContents, FriendsSince, ImageFilename, RelationshipNotifier, ReplyTimestamp, ServerListIndicators, ShowTimeoutDuration,
+};
 pub use voice_chat_double_click::VoiceChatDoubleClick;
 pub use voice_messages::VoiceMessages;
 
@@ -110,6 +114,14 @@ pub fn builtin() -> Vec<Box<dyn Plugin>> {
         Box::new(StaffTag),
         Box::new(ServerDetails),
         Box::new(ViewProfilePicture),
+        Box::new(CharacterCounter),
+        Box::new(CopyFileContents),
+        Box::new(FriendsSince),
+        Box::new(ImageFilename),
+        Box::new(RelationshipNotifier),
+        Box::new(ReplyTimestamp),
+        Box::new(ServerListIndicators),
+        Box::new(ShowTimeoutDuration),
         Box::new(VoiceChatDoubleClick),
     ]
 }
