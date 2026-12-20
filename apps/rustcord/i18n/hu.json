@@ -4030,6 +4030,7 @@
   "Voice Settings": "Hangbeállítások",
   "Voice and Video": "Hang és videó",
   "Voice and video calls are end-to-end encrypted (DAVE).": "A hang- és videohívások végpontok közötti titkosítással vannak védve (DAVE).",
+  "Voice audio path lost after a network change": "A hálózatváltás után megszakadt a hangkapcsolat",
   "Voice channel": "Hangcsatorna",
   "Voice channels aren't supported in RustCord yet.": "A hangcsatornák a RustCordban még nem támogatottak.",
   "Voice chimes": "Hanghangok",

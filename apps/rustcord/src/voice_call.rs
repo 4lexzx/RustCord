@@ -1478,7 +1478,7 @@ impl RustCord {
         let Some(v) = self.voice.as_mut() else { return };
         if v.attempt >= REJOIN_BACKOFF.len() {
             log::warn!("voice: giving up after {} rejoins: {why}", v.attempt);
-            self.toast(crate::i18n::trf("Couldn't reconnect to voice: {why}", &[("why", &why)]), true);
+            self.toast(crate::i18n::trf("Couldn't reconnect to voice: {why}", &[("why", &crate::i18n::tr(&why))]), true);
             self.leave_voice();
             return;
         }

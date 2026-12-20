@@ -4034,6 +4034,7 @@
   "Voice Settings": "ตั้งค่าเสียง",
   "Voice and Video": "เสียงและวิดีโอ",
   "Voice and video calls are end-to-end encrypted (DAVE).": "การโทรด้วยเสียงและวิดีโอได้รับการเข้ารหัสจากต้นทางถึงปลายทาง (DAVE)",
+  "Voice audio path lost after a network change": "การเชื่อมต่อเสียงขาดหายหลังจากเปลี่ยนเครือข่าย",
   "Voice channel": "ช่องเสียง",
   "Voice channels aren't supported in RustCord yet.": "ช่องเสียงยังไม่รองรับใน RustCord",
   "Voice chimes": "เสียงแจ้งเตือนช่องเสียง",

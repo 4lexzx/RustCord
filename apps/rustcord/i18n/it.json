@@ -4017,6 +4017,7 @@
   "Voice Settings": "Impostazioni della voce",
   "Voice and Video": "Voce e video",
   "Voice and video calls are end-to-end encrypted (DAVE).": "Le chiamate vocali e video sono crittografate end-to-end (DAVE).",
+  "Voice audio path lost after a network change": "Connessione vocale persa dopo un cambio di rete",
   "Voice channel": "Canale vocale",
   "Voice channels aren't supported in RustCord yet.": "I canali vocali non sono ancora supportati in RustCord.",
   "Voice chimes": "Segnali vocali",
