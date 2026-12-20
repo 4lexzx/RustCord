@@ -330,11 +330,9 @@ impl RustCord {
         self.resize_edges(ctx);
     }
 
-    /// Frameless windows need their own resize handles at the edges. (macOS
-    /// windows, and Windows ones with Windows' own title bar, keep their
-    /// frame, which resizes them.)
+    /// Windows handles the edges in WM_NCHITTEST. macOS keeps its frame.
     fn resize_edges(&self, ctx: &egui::Context) {
-        if cfg!(target_os = "macos") || self.native_frame || ctx.input(|i| i.viewport().maximized.unwrap_or(false)) {
+        if cfg!(any(windows, target_os = "macos")) || ctx.input(|i| i.viewport().maximized.unwrap_or(false)) {
             return;
         }
         let Some(p) = ctx.input(|i| i.pointer.hover_pos()) else { return };

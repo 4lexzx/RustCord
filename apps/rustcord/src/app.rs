@@ -1455,6 +1455,8 @@ impl RustCord {
         self.frame_check = None;
         if self.native_frame != on {
             self.native_frame = on;
+            #[cfg(windows)]
+            crate::window_resize::enable(self.hwnd, !on);
             ctx.send_viewport_cmd(egui::ViewportCommand::Decorations(on));
         }
     }
@@ -5891,6 +5893,8 @@ impl eframe::App for RustCord {
             if let Ok(h) = frame.window_handle() {
                 if let RawWindowHandle::Win32(w) = h.as_raw() {
                     self.hwnd = w.hwnd.get();
+                    #[cfg(windows)]
+                    crate::window_resize::enable(self.hwnd, !self.native_frame);
                     crate::tray::round_corners(w.hwnd.get());
                     crate::tray::set_window_icons(w.hwnd.get());
                     // Where it was last closed. Still hidden: eframe shows

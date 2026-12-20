@@ -72,6 +72,10 @@ mod video;
 mod wallpaper_filter;
 mod window_frame;
 mod window_place;
+#[cfg(windows)]
+mod window_resize;
+
+const MIN_WINDOW_SIZE: [f32; 2] = [940.0, 560.0];
 
 use eframe::egui;
 
@@ -148,7 +152,7 @@ fn main() -> eframe::Result<()> {
         // Linux: matches rustcord.desktop, so the dock shows RustCord's icon.
         .with_app_id("rustcord")
         .with_inner_size([1280.0, 800.0])
-        .with_min_inner_size([940.0, 560.0])
+        .with_min_inner_size(MIN_WINDOW_SIZE)
         .with_icon(app_icon())
         // Started at sign-in with "Start RustCord minimized": shown without
         // taking the focus, on its way to the tray (see `RustCord::update`).
