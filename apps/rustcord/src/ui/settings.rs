@@ -3268,6 +3268,7 @@ impl RustCord {
         for (i, key, value) in changes {
             self.rencord.set_setting(i, key, value);
         }
+        external_plugins(ui, t, &mut self.rencord.external);
     }
 
     fn themes_tab(&mut self, ui: &mut Ui, t: &Theme) {
@@ -4303,5 +4304,57 @@ fn plan_name(plan: &str) -> &'static str {
         "590665532894740483" => "Server Boost Monthly",
         "590665538238152709" => "Server Boost Yearly",
         _ => "Subscription",
+    }
+}
+
+/// Under the built-in plugins: WebAssembly plugins from the `plugins` folder,
+/// each off until enabled and confirmed in this session.
+fn external_plugins(ui: &mut Ui, t: &Theme, plugins: &mut rencord::wasm::External) {
+    use crate::i18n::tr;
+    let mut scan = !plugins.scanned;
+    ui.add_space(16.0);
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(tr("External plugins")).size(16.0).strong().color(t.header_primary));
+        scan |= Button::secondary("Reload").size(Size::Sm).show(ui, t).clicked();
+    });
+    if scan {
+        if let Some(dir) = crate::paths::config_dir() {
+            plugins.reload(&dir.join("plugins"));
+        }
+    }
+    ui.add_space(8.0);
+    for index in 0..plugins.entries().len() {
+        let entry = &plugins.entries()[index];
+        let mut enable = false;
+        let mut disable = false;
+        ui.push_id(&entry.id, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new(&entry.id).color(t.text_normal));
+                if entry.enabled() {
+                    disable = Button::secondary("Disable").size(Size::Sm).show(ui, t).clicked();
+                } else if !entry.pending {
+                    enable = Button::secondary("Enable").size(Size::Sm).show(ui, t).clicked();
+                }
+                if entry.failed {
+                    ui.label(RichText::new(tr("Plugin disabled after an error.")).color(t.danger));
+                }
+            });
+            if let Some(hash) = &entry.hash {
+                ui.add(egui::Label::new(RichText::new(hash.as_str()).monospace().size(12.0).color(t.text_muted)).wrap().selectable(true));
+            }
+            if entry.pending {
+                ui.label(RichText::new(tr("This plugin can read and change messages you send or edit, including private messages. Only enable plugins you trust.")).color(t.danger));
+                ui.horizontal_wrapped(|ui| {
+                    disable = Button::secondary("Cancel").size(Size::Sm).show(ui, t).clicked();
+                    enable = Button::critical("Confirm").size(Size::Sm).show(ui, t).clicked();
+                });
+            }
+        });
+        if disable {
+            plugins.disable(index);
+        } else if enable {
+            plugins.enable(index);
+        }
+        ui.add_space(8.0);
     }
 }
