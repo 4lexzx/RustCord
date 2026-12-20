@@ -553,6 +553,23 @@ impl Backend {
     }
 }
 
+/// One session's bulk acks (Mark as Read, Read All), sent one at a time.
+#[derive(Default)]
+struct AckQueue {
+    /// When Discord answered the last one.
+    last: tokio::sync::Mutex<Option<tokio::time::Instant>>,
+    /// The session is over: the lists still waiting aren't sent.
+    ended: std::sync::atomic::AtomicBool,
+}
+
+/// A new session starts with its own ack queue and no ack token: the last
+/// session's waiting acks are dropped, and its token isn't this one's.
+fn new_ack_session(queue: &mut std::sync::Arc<AckQueue>, token: &mut std::sync::Arc<tokio::sync::Mutex<Option<String>>>) {
+    queue.ended.store(true, std::sync::atomic::Ordering::Relaxed);
+    *queue = Default::default();
+    *token = Default::default();
+}
+
 /// One friend-list change waiting its turn in [`relationship_queue`].
 struct RelJob {
     http: Http,
@@ -913,7 +930,8 @@ async fn run(mut rx: UnboundedReceiver<Command>, base: Emitter) {
     // The voice channel's bitrate, applied to every call (64 kbit/s until the app says).
     let mut voice_bitrate: Option<u32> = None;
     // Discord hands back a token with each ack; the next ack sends it.
-    let ack_token: std::sync::Arc<tokio::sync::Mutex<Option<String>>> = Default::default();
+    let mut ack_token: std::sync::Arc<tokio::sync::Mutex<Option<String>>> = Default::default();
+    let mut ack_queue: std::sync::Arc<AckQueue> = Default::default();
     // Your presence, and the check of whether you're away (see `presence`).
     let presence: crate::presence::Shared = Default::default();
     tokio::spawn(crate::presence::watch(presence.clone()));
@@ -975,6 +993,7 @@ async fn run(mut rx: UnboundedReceiver<Command>, base: Emitter) {
                 }
                 em = base.for_session(session);
                 http = Http::new(Some(token.clone()));
+                new_ack_session(&mut ack_queue, &mut ack_token);
                 // The last account's Spotify token and track aren't this one's,
                 // nor are the games' activities still being looked up for it.
                 spotify_login.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -1725,19 +1744,21 @@ async fn run(mut rx: UnboundedReceiver<Command>, base: Emitter) {
                 });
             }
             Command::AckBulk(lists) => {
-                let (http, em) = (http.clone(), em.clone());
+                let (http, em, queue) = (http.clone(), em.clone(), ack_queue.clone());
                 tokio::spawn(async move {
                     // (All at once, Discord answered "too many requests" to the later ones.)
                     // Back to back as well: this route has a limit its headers don't show
-                    // (about one request a second: 429s 1.2 s apart, each asking to wait
-                    // ~0.7 s). So every bulk ack, from this Mark as Read or another one
-                    // clicked meanwhile (several servers in a row), takes its turn here
-                    // and goes a second after the last one was answered.
-                    static LAST_ACK: std::sync::OnceLock<tokio::sync::Mutex<Option<tokio::time::Instant>>> = std::sync::OnceLock::new();
+                    // (429s 1.2 s apart, each asking to wait ~0.7 s). So every bulk ack,
+                    // from this Mark as Read or another one clicked meanwhile, takes its
+                    // turn and goes a second after the last one was answered, as on
+                    // Discord web.
                     for read_states in lists {
-                        let mut last = LAST_ACK.get_or_init(Default::default).lock().await;
+                        let mut last = queue.last.lock().await;
                         if let Some(at) = *last {
                             tokio::time::sleep_until(at + std::time::Duration::from_secs(1)).await;
+                        }
+                        if queue.ended.load(std::sync::atomic::Ordering::Relaxed) {
+                            break;
                         }
                         let body = serde_json::json!({ "read_states": read_states });
                         let result = http.request(reqwest::Method::POST, "/read-states/ack-bulk", Some(body)).await.map_err(|e| format!("{e:#}"));
@@ -1952,6 +1973,7 @@ async fn run(mut rx: UnboundedReceiver<Command>, base: Emitter) {
                     p.stop();
                 }
                 tokio::spawn(end_session(std::mem::replace(&mut http, Http::new(None)), done));
+                new_ack_session(&mut ack_queue, &mut ack_token);
                 if let Some(h) = registry.take() {
                     h.abort();
                 }
@@ -1965,6 +1987,7 @@ async fn run(mut rx: UnboundedReceiver<Command>, base: Emitter) {
                     p.stop();
                 }
                 http = Http::new(None);
+                new_ack_session(&mut ack_queue, &mut ack_token);
                 if let Some(h) = registry.take() {
                     h.abort();
                 }
@@ -2442,6 +2465,20 @@ mod tests {
 
     /// The start of what GitHub Pages answers for a mistyped link.
     const GITHUB_404: &[u8] = b"\n\n\n\n\n<!DOCTYPE html>\n<html>\n  <head>\n    <meta http-equiv=\"Content-type\" content=\"text/html; charset=utf-8\">\n    <title>Page not found &middot; GitHub Pages</title>";
+
+    #[test]
+    fn a_new_session_drops_the_last_ones_acks_and_token() {
+        use std::sync::atomic::Ordering::Relaxed;
+        let mut queue: std::sync::Arc<AckQueue> = Default::default();
+        let mut token = std::sync::Arc::new(tokio::sync::Mutex::new(Some("last".to_string())));
+        let (old_queue, old_token) = (queue.clone(), token.clone());
+        new_ack_session(&mut queue, &mut token);
+        // The old session's waiting lists stop; the new session starts clean.
+        assert!(old_queue.ended.load(Relaxed));
+        assert!(!queue.ended.load(Relaxed));
+        assert!(token.try_lock().unwrap().is_none());
+        assert_eq!(old_token.try_lock().unwrap().as_deref(), Some("last"));
+    }
 
     #[test]
     fn a_theme_link_that_failed_is_no_theme() {
