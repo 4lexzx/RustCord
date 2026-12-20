@@ -42,6 +42,9 @@ pub enum EmojiSlot {
     Reaction,
     /// The tag being created or edited.
     Tag,
+    /// Server Profile: the emoji in one of five trait slots.
+    /// Discord takes only Unicode emoji there.
+    Trait(usize),
     /// Server Settings: the icon of the role being edited.
     RoleIcon,
 }
@@ -1315,6 +1318,9 @@ impl RustCord {
             (PickerTarget::Settings { channel, slot }, _) => {
                 // Discord offers a server's own emoji here, and Unicode ones
                 // (an own one that stopped being available isn't one).
+                if matches!(slot, EmojiSlot::Trait(_)) && matches!(picked, PickedEmoji::Custom { .. }) {
+                    return;
+                }
                 if let PickedEmoji::Custom { id, .. } = &picked {
                     let guild = self.store.channels.get(channel).and_then(|c| c.guild_id);
                     let own = guild

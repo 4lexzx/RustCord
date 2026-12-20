@@ -363,12 +363,15 @@ pub struct GuildProfile {
     pub icon_hash: Option<String>,
     pub member_count: u64,
     pub online_count: u64,
+    #[serde(deserialize_with = "null_default")]
     pub description: String,
     pub brand_color_primary: Option<String>,
     pub tag: Option<String>,
     pub badge_hash: Option<String>,
     pub custom_banner_hash: Option<String>,
     pub traits: Vec<GuildTrait>,
+    /// The games the server plays (Server Profile → Games, at most 20).
+    pub game_application_ids: Vec<Id>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]

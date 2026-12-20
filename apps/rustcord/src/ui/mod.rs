@@ -1279,6 +1279,10 @@ pub fn emoji_image(id: Option<discord::model::Id>, name: Option<&str>, animated:
         return Some(emoji_img(id, animated, 48));
     }
     let name = name?.trim().trim_matches(':');
+    if let Some((base, tone)) = name.split_once("::skin-tone-") {
+        let emoji = crate::emoji::toned(crate::emoji::by_any_name(base)?, tone.parse().ok()?)?;
+        return Some(crate::emoji::twemoji_url(emoji));
+    }
     let chars: Vec<char> = name.chars().collect();
     if crate::emoji::emoji_len(&chars, 0).is_some() {
         return Some(crate::emoji::twemoji_url(name));
@@ -1821,13 +1825,13 @@ fn media_stand_in(ctx: &egui::Context, rect: Rect, rounding: f32, placeholder: O
 /// Paint an image filling `rect`, cropped to keep its proportions (CSS
 /// `object-fit: cover`, how Discord shows banners).
 pub fn paint_cover(ui: &Ui, rect: Rect, uri: &str, rounding: egui::Rounding) {
-    let img = egui::Image::new(uri.to_string());
+    let img = egui::Image::new(uri);
     if let Ok(egui::load::TexturePoll::Ready { texture }) = img.load_for_size(ui.ctx(), rect.size()) {
         let (tw, th) = (texture.size.x.max(1.0), texture.size.y.max(1.0));
         let scale = (rect.width() / tw).max(rect.height() / th);
         let (vw, vh) = ((rect.width() / scale / tw).min(1.0), (rect.height() / scale / th).min(1.0));
         let uv = Rect::from_min_max(pos2((1.0 - vw) / 2.0, (1.0 - vh) / 2.0), pos2((1.0 + vw) / 2.0, (1.0 + vh) / 2.0));
-        egui::Image::new(uri.to_string()).uv(uv).rounding(rounding).paint_at(ui, rect);
+        img.uv(uv).rounding(rounding).paint_at(ui, rect);
     }
 }
 
