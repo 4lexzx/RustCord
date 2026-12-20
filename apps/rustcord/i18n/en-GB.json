@@ -200,5 +200,7 @@
   "{count} messages removed from a suspended account.": {"plural": "count", "=0": "No messages removed from a suspended account.", "one": "One message removed from a suspended account.", "other": "Some messages removed from a suspended account."},
   "{name1} and {name2} and 1 other person is here": "{name1}, {name2} and 1 other person are here",
   "{name1} and {name2} and {others} other people are here": "{name1}, {name2} and {others} other people are here",
-  "{n} Members": {"plural": "n", "one": "{n} Member", "other": "{n} Members"}
+  "{n} Members": {"plural": "n", "one": "{n} Member", "other": "{n} Members"},
+  "{n} more friends, groups or servers are gone.": {"plural": "n", "one": "{n} more friend, group or server is gone.", "other": "{n} more friends, groups or servers are gone."},
+  "{n} servers": {"plural": "n", "one": "{n} server", "other": "{n} servers"}
 }
