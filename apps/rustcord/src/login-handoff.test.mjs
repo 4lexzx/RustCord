@@ -389,6 +389,79 @@ await test("the QR token is handed over only when Discord's exact ciphertext is 
   assert.ok(p.posted.includes("CAP:" + token));
 });
 
+const qrRequest = async p => {
+  const x = new p.w.XMLHttpRequest();
+  x.open("POST", "/api/v9/users/@me/remote-auth/login");
+  x.send("{}");
+  await tick();
+  return p.api().at(-1).id;
+};
+const qrAnswer = (p, id, encrypted = "AQI=") => p.answer(id, ok(200, JSON.stringify({ encrypted_token: encrypted })));
+const remote = p => new p.w.WebSocket("wss://remote-auth-gateway.discord.gg/?v=2");
+const qrEvent = (socket, op) => socket.dispatchEvent(Object.assign(new Event("message"), { data: JSON.stringify({ op }) }));
+
+await test("a stale QR answer cannot replace a new one, including on reconnect", async () => {
+  const p = makePage(), subtle = p.w.crypto.subtle;
+  const original = subtle.decrypt;
+  const old = await qrRequest(p);
+  const current = await qrRequest(p);
+  await qrAnswer(p, current);
+  const active = subtle.decrypt;
+  assert.notEqual(active, original);
+  await qrAnswer(p, old);
+  assert.equal(subtle.decrypt, active);
+  remote(p);
+  assert.equal(subtle.decrypt, original);
+  const late = await qrRequest(p);
+  remote(p);
+  await qrAnswer(p, late);
+  assert.equal(subtle.decrypt, original);
+});
+
+await test("QR cancellation, a new code and expiry restore decrypt", async () => {
+  const p = makePage(), socket = remote(p), subtle = p.w.crypto.subtle;
+  const original = subtle.decrypt;
+  let expire;
+  p.w.setTimeout = (fn, ms) => { if (ms === 90000 && !expire) { expire = fn; return; } return setTimeout(fn, ms); };
+  await qrAnswer(p, await qrRequest(p));
+  expire();
+  assert.equal(subtle.decrypt, original);
+  for (const op of ["cancel", "pending_remote_init"]) {
+    await qrAnswer(p, await qrRequest(p));
+    assert.notEqual(subtle.decrypt, original);
+    qrEvent(socket, op);
+    assert.equal(subtle.decrypt, original);
+  }
+  await qrAnswer(p, await qrRequest(p), "A".repeat(8196));
+  assert.equal(subtle.decrypt, original);
+});
+
+await test("an in-flight QR decrypt cannot win after cancellation, unrelated promises are untouched", async () => {
+  const p = makePage(), socket = remote(p), subtle = p.w.crypto.subtle;
+  let finish;
+  const result = new Promise(resolve => { finish = resolve; });
+  subtle.decrypt = () => result;
+  await qrAnswer(p, await qrRequest(p));
+  assert.equal(subtle.decrypt({}, {}, new Uint8Array([1, 3])), result);
+  const pending = subtle.decrypt({}, {}, new Uint8Array([0, 1, 2]).subarray(1));
+  qrEvent(socket, "cancel");
+  finish(new TextEncoder().encode("q".repeat(50)));
+  await assert.rejects(pending, { name: "AbortError" });
+  assert.ok(!p.posted.includes("CAP:" + "q".repeat(50)));
+});
+
+await test("gateway IDENTIFY still hands over the login and removes the QR hook", async () => {
+  const p = makePage(), subtle = p.w.crypto.subtle;
+  const original = subtle.decrypt;
+  await qrAnswer(p, await qrRequest(p));
+  const socket = new p.w.WebSocket("wss://gateway.discord.gg/");
+  await tick();
+  const token = "z".repeat(50);
+  socket.send(JSON.stringify({ op: 2, d: { token } }));
+  assert.ok(p.posted.includes("CAP:" + token));
+  assert.equal(subtle.decrypt, original);
+});
+
 await test("log paths name no codes", async () => {
   const p = makePage();
   p.posted.length = 0;
