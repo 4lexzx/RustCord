@@ -48,7 +48,6 @@ pub(super) struct ProfileDraft {
     name: String,
     has_name: bool,
     description: String,
-    has_description: bool,
     icon_hash: Option<String>,
     visibility: Option<Value>,
     // Keep the wire spelling, including Zephyr's uppercase hex digits.
@@ -76,10 +75,9 @@ impl ProfileDraft {
             name: vstr(v, "name").chars().take(100).collect(),
             has_name: v["name"].is_string(),
             description: vstr(v, "description").chars().take(DESCRIPTION_MAX).collect(),
-            has_description: v["description"].is_string(),
             icon_hash: v["icon_hash"].as_str().filter(|s| s.len() <= 128).map(String::from),
             visibility: v.get("visibility").filter(|v| v.is_number() || v.as_str().is_some_and(|s| s.len() <= 128)).cloned(),
-            brand: v["brand_color_primary"].as_str().filter(|s| s.len() <= 32).map(String::from),
+            brand: v["brand_color_primary"].as_str().filter(|s| !s.is_empty() && s.len() <= 32).map(String::from),
             custom_banner: v["custom_banner_hash"].as_str().filter(|s| s.len() <= 128).map(String::from),
             has_custom_banner: v.get("custom_banner_hash").is_some(),
             traits,
@@ -130,9 +128,8 @@ impl ProfileDraft {
         if self.has_name || !self.name.is_empty() {
             body["name"] = json!(self.name);
         }
-        if self.has_description || !self.description.is_empty() {
-            body["description"] = json!(self.description);
-        }
+        // Discord web reads a missing description as "" and always sends it.
+        body["description"] = json!(self.description);
         if self.has_custom_banner {
             body["custom_banner"] = json!(self.custom_banner);
         }
