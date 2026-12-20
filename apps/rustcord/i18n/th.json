@@ -12,6 +12,7 @@
   " added permission overrides for ": " เพิ่มการแทนที่การอนุญาตสำหรับ ",
   " and ": " และ ",
   " and 1 other": " และอีก 1 คน",
+  " and {count} others are typing…": {"plural": "count", "one": " และอีก {count} คนกำลังพิมพ์…", "other": " และอีก {count} คนกำลังพิมพ์…"},
   " and {n} others": " และอีก {n} คน",
   " are typing…": " กำลังพิมพ์…",
   " asked to turn on server subscriptions": " ขอเปิดใช้การสมัครสมาชิกเซิร์ฟเวอร์",

@@ -12,6 +12,7 @@
   " added permission overrides for ": " 님이 권한 덮어쓰기를 추가: ",
   " and ": " 외 ",
   " and 1 other": " 외 1명",
+  " and {count} others are typing…": {"plural": "count", "one": " 외 {count}명이 입력하고 있어요…", "other": " 외 {count}명이 입력하고 있어요…"},
   " and {n} others": " 외 {n}명",
   " are typing…": " 님이 입력 중…",
   " asked to turn on server subscriptions": " 님이 서버 구독 활성화를 요청했어요",

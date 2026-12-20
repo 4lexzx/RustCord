@@ -12,6 +12,7 @@
   " added permission overrides for ": " lade till behörighetsåsidosättningar för ",
   " and ": " och ",
   " and 1 other": " och 1 till",
+  " and {count} others are typing…": {"plural": "count", "one": " och {count} annan skriver…", "other": " och {count} andra skriver…"},
   " and {n} others": " och {n} till",
   " are typing…": " skriver…",
   " asked to turn on server subscriptions": " bad om att få aktivera serverprenumerationer",

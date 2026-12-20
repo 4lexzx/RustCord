@@ -86,7 +86,7 @@ impl Plugin for TypingTweaks {
     fn settings(&self) -> Vec<SettingDef> {
         vec![
             SettingDef::bool("showAvatars", "Show avatars", "Show avatars in the typing indicator.", true),
-            SettingDef::bool("showRoleColors", "Show role colors", "Show role colors in the typing indicator.", true),
+            SettingDef::bool("showRoleColors", "Show role colours", "Show role colours in the typing indicator.", true),
             SettingDef::bool("alternativeFormatting", "Alternative formatting", "Show who is typing when several people are typing.", true),
         ]
     }

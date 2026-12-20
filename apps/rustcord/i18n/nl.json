@@ -12,6 +12,7 @@
   " added permission overrides for ": " voegde machtigingsoverschrijvingen toe voor ",
   " and ": " en ",
   " and 1 other": " en nog 1 ander",
+  " and {count} others are typing…": {"plural": "count", "one": " en {count} ander zijn aan het typen…", "other": " en {count} anderen zijn aan het typen…"},
   " and {n} others": " en {n} anderen",
   " are typing…": " zijn aan het typen…",
   " asked to turn on server subscriptions": " vroeg om serverabonnementen in te schakelen",

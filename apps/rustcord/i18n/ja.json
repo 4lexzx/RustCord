@@ -12,6 +12,7 @@
   " added permission overrides for ": " が権限の上書きを追加: ",
   " and ": " と ",
   " and 1 other": " 、ほか1人",
+  " and {count} others are typing…": {"plural": "count", "one": " 他{count}人が入力中…", "other": " 他{count}人が入力中…"},
   " and {n} others": " 、ほか{n}人",
   " are typing…": " が入力中…",
   " asked to turn on server subscriptions": " がサーバーサブスクリプションの有効化をリクエストしました",

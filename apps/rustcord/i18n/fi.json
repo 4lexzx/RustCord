@@ -12,6 +12,7 @@
   " added permission overrides for ": " lisäsi käyttöoikeuksien ohitukset: ",
   " and ": " ja ",
   " and 1 other": " ja 1 muu",
+  " and {count} others are typing…": {"plural": "count", "one": " ja {count} muu kirjoittavat…", "other": " ja {count} muuta kirjoittavat…"},
   " and {n} others": {"plural": "n", "one": " ja {n} muu", "other": " ja {n} muuta"},
   " are typing…": " kirjoittavat…",
   " asked to turn on server subscriptions": " pyysi palvelimen tilausten käyttöönottoa",

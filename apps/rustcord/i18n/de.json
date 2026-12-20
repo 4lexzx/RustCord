@@ -12,6 +12,7 @@
   " added permission overrides for ": " fügte Berechtigungsüberschreibungen hinzu für ",
   " and ": " und ",
   " and 1 other": " und 1 weitere Person",
+  " and {count} others are typing…": {"plural": "count", "one": " und {count} weitere Person schreiben …", "other": " und {count} weitere schreiben …"},
   " and {n} others": " und {n} weitere",
   " are typing…": " schreiben…",
   " asked to turn on server subscriptions": " bat darum, Serverabos zu aktivieren",

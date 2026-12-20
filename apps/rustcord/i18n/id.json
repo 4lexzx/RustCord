@@ -12,6 +12,7 @@
   " added permission overrides for ": " menambahkan penggantian izin untuk ",
   " and ": " dan ",
   " and 1 other": " dan 1 lainnya",
+  " and {count} others are typing…": {"plural": "count", "one": " dan {count} lainnya sedang mengetik…", "other": " dan {count} lainnya sedang mengetik…"},
   " and {n} others": " dan {n} lainnya",
   " are typing…": " sedang mengetik…",
   " asked to turn on server subscriptions": " meminta untuk mengaktifkan langganan server",

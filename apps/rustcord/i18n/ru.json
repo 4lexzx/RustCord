@@ -12,6 +12,7 @@
   " added permission overrides for ": " добавил переопределения прав для ",
   " and ": " и ",
   " and 1 other": " и ещё 1",
+  " and {count} others are typing…": {"plural": "count", "one": " и ещё {count} печатают…", "other": " и ещё {count} печатают…"},
   " and {n} others": " и ещё {n}",
   " are typing…": " печатают…",
   " asked to turn on server subscriptions": " попросил включить подписки на сервер",

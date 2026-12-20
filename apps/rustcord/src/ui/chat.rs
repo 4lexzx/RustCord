@@ -6864,15 +6864,11 @@ impl RustCord {
                     .map(|(user, name)| {
                         let user_data = self.store.users.get(&user);
                         let avatar = user_data.map(|u| super::avatar_uri(u, 32, false));
-                        let color = if colors_on {
-                            let roles = guild.and_then(|g| self.store.members.get(&(g, user))).map(|m| m.roles.clone()).unwrap_or_default();
-                            guild
-                                .and_then(|g| self.store.role_color(Some(g), &roles))
-                                .map(|c| Color32::from_rgb((c >> 16) as u8, (c >> 8) as u8, c as u8))
-                                .unwrap_or(t.header_primary)
-                        } else {
-                            t.header_primary
-                        };
+                        let color = guild
+                            .filter(|_| colors_on)
+                            .and_then(|g| Some((g, self.store.members.get(&(g, user))?)))
+                            .and_then(|(g, m)| self.store.role_color(Some(g), &m.roles))
+                            .map_or(t.header_primary, |c| Color32::from_rgb((c >> 16) as u8, (c >> 8) as u8, c as u8));
                         TypingRow { avatar, name, color }
                     })
                     .collect();
@@ -6888,14 +6884,11 @@ impl RustCord {
                     }
                     paint_typing_word(&p, y, &mut x, crate::i18n::tr(if n == 1 { " is typing…" } else { " are typing…" }), t.text_muted);
                 } else if alternative {
-                    let shown = n - 2;
-                    for (i, row) in rows.iter().take(shown).enumerate() {
-                        if i > 0 {
-                            paint_typing_word(&p, y, &mut x, ", ", t.text_muted);
-                        }
-                        paint_typing_row(&p, ui.ctx(), show_avatars, y, &mut x, row);
-                    }
-                    let tail = crate::i18n::trf(" and {count} others are typing…", &[("count", &(n - shown))]);
+                    // Vencord's: the first two, and how many more.
+                    paint_typing_row(&p, ui.ctx(), show_avatars, y, &mut x, &rows[0]);
+                    paint_typing_word(&p, y, &mut x, ", ", t.text_muted);
+                    paint_typing_row(&p, ui.ctx(), show_avatars, y, &mut x, &rows[1]);
+                    let tail = crate::i18n::trf(" and {count} others are typing…", &[("count", &(n - 2))]);
                     paint_typing_word(&p, y, &mut x, &tail, t.text_muted);
                 } else {
                     paint_typing_word(&p, y, &mut x, crate::i18n::tr("Several people are typing…"), t.text_muted);

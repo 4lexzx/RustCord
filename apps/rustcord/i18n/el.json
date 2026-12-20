@@ -12,6 +12,7 @@
   " added permission overrides for ": " πρόσθεσε παρακάμψεις αδειών για ",
   " and ": " και ",
   " and 1 other": " και 1 ακόμη",
+  " and {count} others are typing…": {"plural": "count", "one": " και {count} ακόμα πληκτρολογούν…", "other": " και {count} ακόμα πληκτρολογούν…"},
   " and {n} others": " και {n} ακόμη",
   " are typing…": " πληκτρολογούν…",
   " asked to turn on server subscriptions": " ζήτησε να ενεργοποιηθούν οι συνδρομές διακομιστή",
