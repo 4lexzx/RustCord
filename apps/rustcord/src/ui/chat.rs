@@ -4393,10 +4393,10 @@ impl RustCord {
     }
 
     /// The author's roles here: as they are now, else as the message has them.
-    fn author_roles(&self, m: &Message) -> Vec<Id> {
+    fn author_role_ids<'a>(&'a self, m: &'a Message) -> &'a [Id] {
         match self.live_member(m) {
-            Some(info) => info.roles.clone(),
-            None => m.member.as_ref().map(|mem| mem.roles.clone()).unwrap_or_default(),
+            Some(info) => &info.roles,
+            None => m.member.as_ref().map_or(&[], |mem| mem.roles.as_slice()),
         }
     }
 
@@ -4496,12 +4496,18 @@ impl RustCord {
     }
 
     /// The author's role colour as a dot beside the name (Accessibility →
-    /// Role Colours → "Show role colours next to names").
+    /// Role Colours → "Show role colours next to names"), after Rencord's
+    /// StaffTag crown.
     fn role_dot(&self, ui: &mut Ui, m: &Message) {
+        if self.rencord.enabled(rencord::plugins::staff_tag::ID).is_some() {
+            if let Some((tag, color)) = self.staff_tag(self.guild_of(m), Some(m.channel_id), m.author.id, self.author_role_ids(m)) {
+                ui.add(Label::new(RichText::new(icon::CROWN).font(icon_font(14.0)).color(color)).selectable(false)).on_hover_text(tag);
+            }
+        }
         if super::ROLE_COLORS.load(std::sync::atomic::Ordering::Relaxed) != 1 {
             return;
         }
-        if let Some(c) = self.store.role_color(self.guild_of(m), &self.author_roles(m)) {
+        if let Some(c) = self.store.role_color(self.guild_of(m), self.author_role_ids(m)) {
             let (r, _) = ui.allocate_exact_size(vec2(10.0, 10.0), Sense::hover());
             ui.painter().circle_filled(r.center(), 5.0, Color32::from_rgb((c >> 16) as u8, (c >> 8) as u8, c as u8));
         }
@@ -4519,7 +4525,7 @@ impl RustCord {
         if super::ROLE_COLORS.load(std::sync::atomic::Ordering::Relaxed) != 0 {
             return None;
         }
-        self.store.role_color(self.guild_of(m), &self.author_roles(m)).map(|c| Color32::from_rgb((c >> 16) as u8, (c >> 8) as u8, c as u8))
+        self.store.role_color(self.guild_of(m), self.author_role_ids(m)).map(|c| Color32::from_rgb((c >> 16) as u8, (c >> 8) as u8, c as u8))
     }
 
     /// The author's gradient or holographic role colours, when their colour
@@ -4895,7 +4901,7 @@ impl RustCord {
                                 actions.push(UiAction::OpenTag { guild, pos });
                             }
                         }
-                        if let Some(url) = self.store.role_icon(self.guild_of(m), &self.author_roles(m)) {
+                        if let Some(url) = self.store.role_icon(self.guild_of(m), self.author_role_ids(m)) {
                             ui.add(egui::Image::new(url).fit_to_exact_size(vec2(20.0, 20.0)));
                         }
                         super::bot_badge(ui, t, &m.author);
