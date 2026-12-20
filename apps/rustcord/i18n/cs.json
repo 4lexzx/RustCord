@@ -4703,6 +4703,7 @@
   "{username} unblocked": "Uživatel {username} odblokován",
   "{username} unignored": "Zrušeno ignorování uživatele {username}",
   "{user} timed out": "{user} má pauzu",
+  "{user} used {command}": "{user} použil(a) {command}",
   "{watched} / {needed}  ·  Picture only, no sound yet": "{watched} / {needed}  ·  Zatím jen obraz, bez zvuku",
   "{who} added someone to the group.": "{who} přidal(a) někoho do skupiny.",
   "{who} boosted the server! 🚀": "{who} vylepšil(a) server! 🚀",

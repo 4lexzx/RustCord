@@ -4699,6 +4699,7 @@
   "{username} unblocked": "{username} desbloqueado(a)",
   "{username} unignored": "{username} designorado(a)",
   "{user} timed out": "{user} de castigo",
+  "{user} used {command}": "{user} usou {command}",
   "{watched} / {needed}  ·  Picture only, no sound yet": "{watched} / {needed}  ·  Só imagem, ainda sem som",
   "{who} added someone to the group.": "{who} adicionou alguém ao grupo.",
   "{who} boosted the server! 🚀": "{who} impulsionou o servidor! 🚀",

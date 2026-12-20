@@ -4721,6 +4721,7 @@
   "{username} unblocked": "{username} 님 차단을 해제했어요",
   "{username} unignored": "{username} 님 무시 해제함",
   "{user} timed out": "{user} 님에게 타임아웃 적용 완료",
+  "{user} used {command}": "{user}님이 {command} 명령어를 사용했어요",
   "{watched} / {needed}  ·  Picture only, no sound yet": "{watched} / {needed}  ·  화면만, 아직 소리 없음",
   "{who} added someone to the group.": "{who}님이 그룹에 누군가를 추가했어요.",
   "{who} boosted the server! 🚀": "{who}님이 서버를 부스트했어요! 🚀",

@@ -4691,6 +4691,7 @@
   "{username} unblocked": "{username} avblockerad",
   "{username} unignored": "{username} ignoreras inte",
   "{user} timed out": "{user} har timeout",
+  "{user} used {command}": "{user} använde {command}",
   "{watched} / {needed}  ·  Picture only, no sound yet": "{watched} / {needed}  ·  Bara bild, inget ljud än",
   "{who} added someone to the group.": "{who} lade till någon i gruppen.",
   "{who} boosted the server! 🚀": "{who} boostade servern! 🚀",

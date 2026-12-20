@@ -4688,6 +4688,7 @@
   "{username} unblocked": "Korisnik {username} je odblokiran",
   "{username} unignored": "Poništeno je ignoriranje korisnika {username}",
   "{user} timed out": "Korisnik {user} ima timeout",
+  "{user} used {command}": "{user} je upotrijebio/la {command}",
   "{watched} / {needed}  ·  Picture only, no sound yet": "{watched} / {needed}  ·  Samo slika, zasad bez zvuka",
   "{who} added someone to the group.": "{who} je dodao/la nekoga u grupu.",
   "{who} boosted the server! 🚀": "{who} je boostao/la server! 🚀",

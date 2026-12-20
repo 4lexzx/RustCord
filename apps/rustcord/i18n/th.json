@@ -4713,6 +4713,7 @@
   "{username} unblocked": "ยกเลิกการบล็อก {username} แล้ว",
   "{username} unignored": "{username} ถูกลบคำขอแล้ว",
   "{user} timed out": "{user} หมดแวลาแล้ว",
+  "{user} used {command}": "{user} ใช้ {command}",
   "{watched} / {needed}  ·  Picture only, no sound yet": "{watched} / {needed}  ·  มีแต่ภาพ ยังไม่มีเสียง",
   "{who} added someone to the group.": "{who} เพิ่มใครบางคนเข้ากลุ่ม",
   "{who} boosted the server! 🚀": "{who} บูสต์เซิร์ฟเวอร์! 🚀",

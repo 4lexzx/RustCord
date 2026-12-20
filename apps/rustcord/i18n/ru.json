@@ -4723,6 +4723,7 @@
   "{username} unblocked": "Пользователь {username} разблокирован",
   "{username} unignored": "Вы больше не игнорируете пользователя {username}",
   "{user} timed out": "{user} отправляется подумать о своём поведении",
+  "{user} used {command}": "{user} использует {command}",
   "{watched} / {needed}  ·  Picture only, no sound yet": "{watched} / {needed}  ·  Пока только изображение, без звука",
   "{who} added someone to the group.": "{who} добавил кого-то в группу.",
   "{who} boosted the server! 🚀": "{who} дал буст серверу! 🚀",

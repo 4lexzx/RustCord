@@ -4703,6 +4703,7 @@
   "{username} unblocked": "Odblokowano użytkownika {username}",
   "{username} unignored": "Przestano ignorować użytkownika {username}",
   "{user} timed out": "{user} ma przerwę",
+  "{user} used {command}": "{user} użył(a) {command}",
   "{watched} / {needed}  ·  Picture only, no sound yet": "{watched} / {needed}  ·  Tylko obraz, na razie bez dźwięku",
   "{who} added someone to the group.": "{who} dodał(a) kogoś do grupy.",
   "{who} boosted the server! 🚀": "{who} wzmocnił(a) serwer! 🚀",

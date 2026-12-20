@@ -4710,6 +4710,7 @@
   "{username} unblocked": "Käyttäjän {username} esto poistettu",
   "{username} unignored": "Käyttäjän {username} ohitus poistettu",
   "{user} timed out": "{user} asetettu jäähylle",
+  "{user} used {command}": "{user} käytti komentoa {command}",
   "{watched} / {needed}  ·  Picture only, no sound yet": "{watched} / {needed}  ·  Vain kuva, ei vielä ääntä",
   "{who} added someone to the group.": "{who} lisäsi jonkun ryhmään.",
   "{who} boosted the server! 🚀": "{who} nostatti palvelinta! 🚀",

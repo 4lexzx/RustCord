@@ -4716,6 +4716,7 @@
   "{username} unblocked": "已取消屏蔽 {username}",
   "{username} unignored": "已取消忽略 {username}",
   "{user} timed out": "{user} 已被暂时禁言",
+  "{user} used {command}": "{user} 使用了 {command}",
   "{watched} / {needed}  ·  Picture only, no sound yet": "{watched} / {needed}  ·  仅画面，暂无声音",
   "{who} added someone to the group.": "{who} 将一人添加到了群组。",
   "{who} boosted the server! 🚀": "{who} 为服务器助力了！🚀",

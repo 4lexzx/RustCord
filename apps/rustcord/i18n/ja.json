@@ -4717,6 +4717,7 @@
   "{username} unblocked": "{username}のブロックを解除しました",
   "{username} unignored": "{username}の無視設定を解除しました",
   "{user} timed out": "{user}がタイムアウトされました",
+  "{user} used {command}": "{user}が{command}を使用しました",
   "{watched} / {needed}  ·  Picture only, no sound yet": "{watched} / {needed}  ·  映像のみ、まだ音声なし",
   "{who} added someone to the group.": "{who}がグループにユーザーを追加しました。",
   "{who} boosted the server! 🚀": "{who}がサーバーをブーストしました！🚀",
