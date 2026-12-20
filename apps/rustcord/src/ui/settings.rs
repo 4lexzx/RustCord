@@ -17,7 +17,7 @@ use crate::dates::Clock;
 use crate::style::{bold_font, icon, icon_font, overlay, Theme};
 use eframe::egui::{
     self, pos2, vec2, Align, Align2, CollapsingHeader, Color32, FontId, Frame, Grid, Key, Layout, Margin, Order, Rect, RichText,
-    ScrollArea, Sense, Slider, Stroke, TextEdit, Ui,
+    Sense, Slider, Stroke, TextEdit, Ui,
 };
 use discord::model::Id;
 use discord::settings_proto::Leaf;
@@ -746,11 +746,12 @@ impl RustCord {
 
     /// Settings RustCord follows itself (animated emoji…).
     pub fn apply_discord_settings(&mut self) {
-        super::ANIMATE_EMOJI.store(self.discord_setting("animate_emoji", true), std::sync::atomic::Ordering::Relaxed);
+        let fast = self.prefs.high_performance;
+        super::ANIMATE_EMOJI.store(self.discord_setting("animate_emoji", true) && !fast, std::sync::atomic::Ordering::Relaxed);
         // Sticker animations: kept for the next launch too (see LocalPrefs).
         if let Some(n) = self.sticker_animation() {
             let n = n.min(2) as u8;
-            super::STICKER_ANIM.store(n, std::sync::atomic::Ordering::Relaxed);
+            super::STICKER_ANIM.store(crate::features::sticker_animation(n, fast), std::sync::atomic::Ordering::Relaxed);
             if self.prefs.animate_stickers != n {
                 self.prefs.animate_stickers = n;
                 self.save_prefs();
@@ -917,7 +918,7 @@ impl RustCord {
             let mut sui = ui.new_child(egui::UiBuilder::new().max_rect(nav).layout(Layout::top_down(Align::Min)));
             let mut logout = false;
             let games_on = self.prefs.experiments.game_detection;
-            ScrollArea::vertical().id_salt("settings_side").auto_shrink([false, false]).show(&mut sui, |ui| {
+            crate::ui::scroll::vertical().id_salt("settings_side").auto_shrink([false, false]).show(&mut sui, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 ui.add_space(8.0);
                 let mut first = true;
@@ -1035,7 +1036,7 @@ impl RustCord {
             ui.data_mut(|d| d.insert_temp(tops_id(), Vec::<f32>::new()));
             let mut cui = ui.new_child(egui::UiBuilder::new().max_rect(content).layout(Layout::top_down(Align::Min)));
             // (Account Standing's page scrolls on its own, from the top.)
-            ScrollArea::vertical().id_salt(("settings_content", self.settings_tab as u8, standing)).auto_shrink([false, false]).show(&mut cui, |ui| {
+            crate::ui::scroll::vertical().id_salt(("settings_content", self.settings_tab as u8, standing)).auto_shrink([false, false]).show(&mut cui, |ui| {
                 let col = 696.0_f32.min(content.width() - 56.0);
                 let pad = ((content.width() - 12.0 - col) / 2.0).max(16.0);
                 ui.horizontal_top(|ui| {
@@ -1045,6 +1046,7 @@ impl RustCord {
                         ui.spacing_mut().item_spacing.y = 4.0;
                         ui.add_space(if content.height() < 520.0 { 24.0 } else { 64.0 });
                         match self.settings_tab {
+                            tab if self.streamer_covers(tab) => self.streamer_page(ui, &t),
                             SettingsTab::Account if standing => self.standing_page(ui, &t),
                             SettingsTab::Account => self.account_tab(ui, &t),
                             SettingsTab::Profiles => self.profiles_tab(ui, &t),
@@ -1156,9 +1158,9 @@ impl RustCord {
             self.api_get_once("us:sessions", "/auth/sessions");
         }
         let reveal_id = egui::Id::new("settings_reveal");
-        // Streamer Mode: your email and phone stay hidden, with no way to show them.
-        let streaming = self.prefs.streaming_hides(|p| p.streamer_hide_personal);
-        let reveal = !streaming && ui.data(|d| d.get_temp::<bool>(reveal_id).unwrap_or(false));
+        // (While Streamer Mode hides personal information the whole page is
+        // covered, as Discord's is: see `streamer_covers`.)
+        let reveal = ui.data(|d| d.get_temp::<bool>(reveal_id).unwrap_or(false));
         section(ui, t, 0, "Account Info");
         // Discord's settings rows: the label on the left; on the right the
         // value (16 px medium, "Reveal" 4 px after it), then 16 px to a 40 px
@@ -1172,7 +1174,7 @@ impl RustCord {
             if !button.is_empty() {
                 right += Button::secondary(button).measure(ui) + 16.0;
             }
-            if reveal_toggle && !streaming {
+            if reveal_toggle {
                 right += measure(crate::i18n::tr(if reveal { "Hide" } else { "Reveal" })) + 4.0;
             }
             let label_w = ui.available_width() - right - 16.0;
@@ -1194,10 +1196,8 @@ impl RustCord {
                         clicked = secondary_button(ui, t, button).clicked();
                         ui.add_space(12.0);
                     }
-                    if reveal_toggle && !streaming {
-                        if ui.add(egui::Label::new(RichText::new(crate::i18n::tr(if reveal { "Hide" } else { "Reveal" })).font(crate::style::medium(16.0)).color(t.text_link)).selectable(false).sense(Sense::click())).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                            ui.data_mut(|d| d.insert_temp(reveal_id, !reveal));
-                        }
+                    if reveal_toggle && ui.add(egui::Label::new(RichText::new(crate::i18n::tr(if reveal { "Hide" } else { "Reveal" })).font(crate::style::medium(16.0)).color(t.text_link)).selectable(false).sense(Sense::click())).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                        ui.data_mut(|d| d.insert_temp(reveal_id, !reveal));
                     }
                     ui.label(RichText::new(value).font(crate::style::medium(16.0)).color(t.text_normal));
                 });
@@ -1783,7 +1783,7 @@ impl RustCord {
             .values()
             .filter(|r| r.kind == 2)
             .map(|r| match &r.user {
-                Some(u) => (r.id, u.display_name().to_string(), u.username.clone(), Some(u.avatar_or_default(64))),
+                Some(u) => (r.id, crate::streamer::name(u).into_owned(), crate::streamer::username(u).into_owned(), Some(u.avatar_or_default(64))),
                 None => (r.id, r.id.to_string(), String::new(), None),
             })
             .collect();
@@ -1819,7 +1819,7 @@ impl RustCord {
             .values()
             .filter(|r| r.user_ignored && r.kind != 2)
             .map(|r| match &r.user {
-                Some(u) => (u.display_name().to_string(), u.username.clone(), Some(u.avatar_or_default(64))),
+                Some(u) => (crate::streamer::name(u).into_owned(), crate::streamer::username(u).into_owned(), Some(u.avatar_or_default(64))),
                 None => (r.id.to_string(), String::new(), None),
             })
             .collect();
@@ -2638,10 +2638,18 @@ impl RustCord {
             self.prefs.streamer_mode = v;
             changed = true;
         }
+        // (Only while Detect Running Games is on: that is when RustCord
+        // looks at the programs running.)
+        if self.prefs.experiments.game_detection {
+            if let Some(v) = toggle_row(ui, t, "Automatically enable Streamer Mode if OBS or XSplit are running", "", self.prefs.streamer_auto) {
+                self.prefs.streamer_auto = v;
+                changed = true;
+            }
+        }
         subheading(ui, t, "If Streamer Mode is enabled...");
         let p = &mut self.prefs;
         for (title, desc, value) in [
-            ("Hide my personal information, such as email, connected accounts and notes", "Your email and phone number in Settings stay masked and your connected accounts aren't listed.", &mut p.streamer_hide_personal),
+            ("Hide my personal information, such as email, connected accounts and notes", "Usernames are cut to their first letter, bios, notes and connected accounts are hidden, and Settings covers the pages with your account details.", &mut p.streamer_hide_personal),
             ("Disable all sound effects", "", &mut p.streamer_no_sounds),
             ("Disable notifications", "", &mut p.streamer_no_notifications),
         ] {
@@ -2944,8 +2952,9 @@ impl RustCord {
         self.ptt_shortcut_row(ui, t);
         #[cfg(windows)]
         {
-            self.toggle_keybind_row(ui, t, crate::hotkey::Toggle::Mute);
-            self.toggle_keybind_row(ui, t, crate::hotkey::Toggle::Deafen);
+            for which in crate::hotkey::Toggle::ALL {
+                self.toggle_keybind_row(ui, t, which);
+            }
             note(ui, t, "These shortcuts work in any app.");
         }
 
@@ -3031,6 +3040,11 @@ impl RustCord {
             note(ui, t, &crate::i18n::trf("Rich Presence now: {names}", &[("names", &names.join(", "))]));
         }
         self.sync_rpc_presence();
+        // (RustCord's own: the system tells which song a browser plays.)
+        if let Some(on) = toggle_row(ui, t, "Share what I play on SoundCloud", "Shows the song you play on SoundCloud in your browser as \"Listening to SoundCloud\", like Spotify's. To find its cover and page, RustCord asks SoundCloud about the track (its title and artist).", self.prefs.soundcloud_status) {
+            self.prefs.soundcloud_status = on;
+            self.save_prefs();
+        }
         self.proto_toggle(ui, t, &[7, 25], "Share when I come online", "Allow friends to receive a push notification when you come online.", false, true, true);
         self.proto_toggle(ui, t, &[7, 26], "Share when I start streaming", "Allow members that you interact with the most to get a notification when you start streaming in small servers.", false, true, true);
 
@@ -3581,7 +3595,7 @@ impl RustCord {
         self.settings_open && self.ctx.data(|d| d.get_temp::<crate::hotkey::Toggle>(egui::Id::new(TOGGLE_RECORDING)).is_some())
     }
 
-    /// Custom Keybinds' Toggle Mute or Toggle Deafen (Windows): a combination,
+    /// One of Custom Keybinds' toggles (Windows): a combination,
     /// recorded like the overlay's lock shortcut (a key on its own would toggle
     /// whenever it's typed), or a mouse button, and watched while it is set
     /// (`hotkey.rs`).
@@ -3594,6 +3608,8 @@ impl RustCord {
         let title = match which {
             Toggle::Mute => "Toggle Mute",
             Toggle::Deafen => "Toggle Deafen",
+            Toggle::ScreenShare => "Toggle Screen Share",
+            Toggle::StreamerMode => "Toggle Streamer Mode",
         };
         let mut set: Option<Option<(u32, u32)>> = None;
         ui.horizontal(|ui| {
@@ -3624,18 +3640,21 @@ impl RustCord {
                 }
             });
         });
+        // Discord's descriptions, under the two that need one.
+        match which {
+            Toggle::ScreenShare => note(ui, t, "Toggle to start/stop streaming in your current voice channel. Streams can only be started with this keybind if RustCord recognizes the game you are currently playing (Settings → Experimental → Detect Running Games)."),
+            Toggle::StreamerMode => note(ui, t, "Toggle to enable/disable Streamer Mode."),
+            Toggle::Mute | Toggle::Deafen => {}
+        }
         if recording {
             note(ui, t, "Hold Shift, Ctrl or Alt and press a key, or press an F key or a side mouse button.");
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(30));
-            let other = match which {
-                Toggle::Mute => Toggle::Deafen,
-                Toggle::Deafen => Toggle::Mute,
-            };
             if ui.input(|i| i.key_pressed(Key::Escape)) {
                 ui.data_mut(|d| d.remove::<Toggle>(rec_id));
             } else if let Some(c) = crate::hotkey::toggle_combo_pressed().filter(|(key, _)| *key != 0x1b) {
-                // (The other toggle's shortcut can't be both.)
-                if self.voice_ui.prefs.toggle_key(other) != Some(c) {
+                // (Another toggle's shortcut can't be this one's too, nor one
+                // that a press of it would also set off.)
+                if Toggle::ALL.into_iter().filter(|o| *o != which).all(|o| self.voice_ui.prefs.toggle_key(o).is_none_or(|other| !crate::hotkey::combos_overlap(other, c))) {
                     set = Some(Some(c));
                     ui.data_mut(|d| d.remove::<Toggle>(rec_id));
                 }
