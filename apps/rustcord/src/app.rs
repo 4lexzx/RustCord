@@ -269,7 +269,7 @@ pub struct RustCord {
     /// A message held back by slowmode: the timer shows red for a second.
     pub slowmode_flash: Option<(Id, Instant)>,
     pub reply: Option<ReplyTarget>,
-    pub last_typing_sent: Option<(Id, Instant)>,
+    pub typing_signal: crate::typing_signal::TypingSignal,
     pub editing: Option<EditState>,
     pub context_menu: Option<ContextMenu>,
     pub revealed: HashSet<(Id, usize)>,
@@ -913,7 +913,7 @@ impl RustCord {
             slowmode_ends: HashMap::new(),
             slowmode_flash: None,
             reply: None,
-            last_typing_sent: None,
+            typing_signal: Default::default(),
             editing: None,
             context_menu: None,
             revealed: HashSet::new(),
@@ -1861,6 +1861,7 @@ impl RustCord {
         self.channel_scroll.clear();
         self.channel_scroll_restored.clear();
         self.drafts.clear();
+        self.typing_signal = Default::default();
         self.slowmode_ends.clear();
         self.reply = None;
         self.editing = None;
@@ -4400,7 +4401,7 @@ impl RustCord {
             ..Default::default()
         };
         self.store.insert_message(local);
-        self.last_typing_sent = None;
+        self.typing_signal.message_sent(channel);
         // (Counts towards Frequently Used, as Discord counts emoji you send.)
         self.track_emoji(used.unwrap_or_else(|| crate::ui::emoji_frecency::keys_in_text(&out.content)), false);
         self.backend.send(Command::Send(out));
@@ -4449,15 +4450,20 @@ impl RustCord {
     }
 
     pub fn maybe_send_typing(&mut self, channel: Id) {
-        let fresh = self
-            .last_typing_sent
-            .is_some_and(|(c, t)| c == channel && t.elapsed() < Duration::from_secs(8));
-        if fresh {
-            return;
+        self.typing_signal.typed(channel, Instant::now());
+    }
+
+    /// Say you're typing once the signal is due (see `typing_signal`), and
+    /// draw a frame then.
+    fn typing_tick(&mut self, ctx: &egui::Context) {
+        let now = Instant::now();
+        if let Some(channel) = self.typing_signal.due(now) {
+            if self.rencord.typing(channel) {
+                self.backend.send(Command::Typing(channel));
+            }
         }
-        self.last_typing_sent = Some((channel, Instant::now()));
-        if self.rencord.typing(channel) {
-            self.backend.send(Command::Typing(channel));
+        if let Some(at) = self.typing_signal.next() {
+            ctx.request_repaint_after(at.saturating_duration_since(now));
         }
     }
 
@@ -5979,6 +5985,7 @@ impl eframe::App for RustCord {
             Screen::Main => self.main_ui(ctx),
         }
         self.check_window_frame(ctx);
+        self.typing_tick(ctx);
         self.sync_backdrop(ctx);
         // Games the profile cards drew but RustCord doesn't know yet.
         let wanted: Vec<Id> = self.apps_wanted.borrow_mut().drain().filter(|id| self.apps_requested.insert(*id)).collect();
