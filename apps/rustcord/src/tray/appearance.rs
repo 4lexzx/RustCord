@@ -29,11 +29,13 @@ fn preference(key: &str, value: u32) -> Option<(&'static AtomicBool, bool)> {
 }
 
 fn update(em: &Emitter, key: &str, value: OwnedValue) {
-    if let Some((slot, on)) = u32::try_from(value).ok().and_then(|v| preference(key, v))
-        && slot.swap(on, Ordering::Relaxed) != on
-        && let Some(ctx) = em.ctx()
-    {
-        ctx.request_repaint();
+    let Some((slot, on)) = u32::try_from(value).ok().and_then(|v| preference(key, v)) else {
+        return;
+    };
+    if slot.swap(on, Ordering::Relaxed) != on {
+        if let Some(ctx) = em.ctx() {
+            ctx.request_repaint();
+        }
     }
 }
 
