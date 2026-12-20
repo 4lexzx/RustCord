@@ -242,6 +242,13 @@ The relative day words in `apps/rustcord/src/dates.rs` ("Today at", "gestern um"
 which Discord web takes from moment.js) are copied from [Moment.js](https://momentjs.com)'s locale
 files, MIT licensed: Copyright (c) JS Foundation and other contributors.
 
+## mediaremote-adapter (the approach of the macOS Now Playing helper)
+
+`crates/nowplaying-mac-helper` reads macOS's Now Playing the way
+[mediaremote-adapter](https://github.com/ungive/mediaremote-adapter) does (BSD-3-Clause, by
+Jonas van den Berg and contributors): from inside Apple's `/usr/bin/perl`, with the MediaRemote
+function names it declares. The code is RustCord's own.
+
 ## Simple Icons
 
 The platform logos directly in `apps/rustcord/assets/connections/` (the `.svg` files shown
