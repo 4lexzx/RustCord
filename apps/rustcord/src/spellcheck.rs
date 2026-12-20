@@ -3,8 +3,9 @@
 //! Dictionary". On Windows the words come from Windows' own spell checker
 //! (the `ISpellChecker` COM API, the same dictionaries Chrome and Discord use
 //! on Windows); on Linux from the system's Hunspell dictionaries (the
-//! `spellbook` crate). Either way a worker thread checks and the UI only
-//! reads a cache.
+//! `spellbook` crate); on macOS from AppKit's `NSSpellChecker`. On Windows and
+//! Linux a worker thread checks; macOS answers on the UI thread, where AppKit
+//! wants it. Either way the UI only reads a cache.
 
 use eframe::egui;
 use std::collections::HashMap;
@@ -40,7 +41,8 @@ fn shared() -> &'static Shared {
     SHARED.get_or_init(|| Shared { cache: Default::default(), jobs: Mutex::new(None) })
 }
 
-/// Start the worker (Windows and Linux; elsewhere nothing is ever flagged).
+/// Start the worker (Windows and Linux; macOS needs none; elsewhere nothing
+/// is ever flagged).
 pub fn install(ctx: &egui::Context) {
     #[cfg(any(windows, target_os = "linux"))]
     {
@@ -54,11 +56,18 @@ pub fn install(ctx: &egui::Context) {
             linux::run(rx, ctx);
         });
     }
-    #[cfg(not(any(windows, target_os = "linux")))]
+    #[cfg(target_os = "macos")]
+    let _ = mac::CTX.set(ctx.clone());
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
     let _ = ctx;
 }
 
 fn send(job: Job) {
+    #[cfg(target_os = "macos")]
+    if mac::CTX.get().is_some() {
+        mac::answer(job);
+        return;
+    }
     if let Some(tx) = shared().jobs.lock().unwrap().as_ref() {
         let _ = tx.send(job);
     }
@@ -171,9 +180,9 @@ pub fn request_suggestions(word: &str) {
     send(Job::Suggest(word.to_string()));
 }
 
-/// "Add to Dictionary": the word goes into the user's dictionary (Windows'
-/// own on Windows, shared with every app that uses its spell checker; on
-/// Linux RustCord's personal list in its config folder).
+/// "Add to Dictionary": the word goes into the user's dictionary (Windows' or
+/// the Mac's own, shared with every app that uses its spell checker; on Linux
+/// RustCord's personal list in its config folder).
 pub fn add_to_dictionary(word: &str) {
     shared().cache.lock().unwrap().words.insert(word.to_string(), Some(false));
     send(Job::Add(word.to_string()));
@@ -303,6 +312,43 @@ mod win {
 /// places (`$DICPATH`, `$XDG_DATA_HOME`, `$XDG_DATA_DIRS`, `/usr/share/hunspell`,
 /// `/usr/share/myspell`); "Add to Dictionary" appends to a personal list in
 /// RustCord's config folder.
+/// macOS: AppKit's `NSSpellChecker`, the checker every Mac app shares: the
+/// languages set in System Settings (it picks the one a word is in), and
+/// "Learn Spelling" for "Add to Dictionary". Called on the UI thread, as
+/// AppKit wants; one word takes microseconds.
+#[cfg(target_os = "macos")]
+mod mac {
+    use super::{shared, Job};
+    use eframe::egui;
+    use objc2_app_kit::NSSpellChecker;
+    use objc2_foundation::{NSRange, NSString};
+    use std::sync::OnceLock;
+
+    /// Set by `install`: repaints once an answer is in the cache.
+    pub static CTX: OnceLock<egui::Context> = OnceLock::new();
+
+    pub fn answer(job: Job) {
+        let checker = NSSpellChecker::sharedSpellChecker();
+        match job {
+            Job::Check(word) => {
+                let bad = checker.checkSpellingOfString_startingAt(&NSString::from_str(&word), 0).length > 0;
+                shared().cache.lock().unwrap().words.insert(word, Some(bad));
+            }
+            Job::Suggest(word) => {
+                let text = NSString::from_str(&word);
+                let range = NSRange::new(0, text.length());
+                let guesses = checker.guessesForWordRange_inString_language_inSpellDocumentWithTag(range, &text, None, 0);
+                let list: Vec<String> = guesses.map(|g| g.to_vec().iter().take(5).map(|s| s.to_string()).collect()).unwrap_or_default();
+                shared().cache.lock().unwrap().suggestions.insert(word, list);
+            }
+            Job::Add(word) => checker.learnWord(&NSString::from_str(&word)),
+        }
+        if let Some(ctx) = CTX.get() {
+            ctx.request_repaint();
+        }
+    }
+}
+
 #[cfg(target_os = "linux")]
 mod linux {
     use super::{shared, Job};
@@ -377,8 +423,28 @@ mod linux {
         names
     }
 
+    /// The biggest Hunspell files are a few MiB; past this a file is no
+    /// dictionary (`DICPATH` can point anywhere).
+    const MAX_DICTIONARY: u64 = 64 << 20;
+    /// The personal list: words added one at a time, never this many.
+    const MAX_PERSONAL: u64 = 1 << 20;
+
     fn personal_file() -> Option<PathBuf> {
         crate::paths::config_dir().map(|dir| dir.join("dictionary.txt"))
+    }
+
+    /// The file, when it is text no bigger than `max`.
+    fn read_capped(path: &Path, max: u64) -> Option<String> {
+        if std::fs::metadata(path).ok()?.len() > max {
+            log::warn!("spellcheck: skipped {} (too big)", path.display());
+            return None;
+        }
+        std::fs::read_to_string(path).ok()
+    }
+
+    /// A word worth keeping in the personal list.
+    fn personal_word(word: &str) -> bool {
+        !word.is_empty() && word.len() <= 100 && !word.chars().any(char::is_whitespace)
     }
 
     impl Checker {
@@ -400,7 +466,7 @@ mod linux {
                     (aff.is_file() && dic.is_file()).then_some((aff, dic))
                 });
                 let Some((aff_path, dic_path)) = pair else { continue };
-                let (Ok(aff), Ok(dic)) = (std::fs::read_to_string(&aff_path), std::fs::read_to_string(&dic_path)) else {
+                let (Some(aff), Some(dic)) = (read_capped(&aff_path, MAX_DICTIONARY), read_capped(&dic_path, MAX_DICTIONARY)) else {
                     continue;
                 };
                 match Dictionary::new(&aff, &dic) {
@@ -415,9 +481,9 @@ mod linux {
             let personal = personal_file();
             if let Some(first) = dicts.first_mut() {
                 if let Some(path) = &personal {
-                    for word in std::fs::read_to_string(path).unwrap_or_default().lines() {
+                    for word in read_capped(path, MAX_PERSONAL).unwrap_or_default().lines() {
                         let word = word.trim();
-                        if !word.is_empty() {
+                        if personal_word(word) {
                             let _ = first.add(word);
                         }
                     }
@@ -452,7 +518,7 @@ mod linux {
         }
 
         fn add(&mut self, word: &str) {
-            let Some(first) = self.dicts.first_mut() else { return };
+            let Some(first) = self.dicts.first_mut().filter(|_| personal_word(word)) else { return };
             if let Err(e) = first.add(word) {
                 log::warn!("spellcheck: couldn't add \"{word}\": {e}");
                 return;
@@ -471,8 +537,11 @@ mod linux {
     }
 
     pub fn run(rx: Receiver<Job>, ctx: egui::Context) {
-        let mut checker = Checker::load();
+        // Loaded at the first word, so a switched-off spell checker costs no
+        // memory.
+        let mut loaded: Option<Checker> = None;
         while let Ok(job) = rx.recv() {
+            let checker = loaded.get_or_insert_with(Checker::load);
             match job {
                 Job::Check(word) => {
                     let bad = checker.is_misspelled(&word);
