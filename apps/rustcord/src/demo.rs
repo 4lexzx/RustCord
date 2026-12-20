@@ -1837,7 +1837,7 @@ pub async fn run(mut rx: UnboundedReceiver<Command>, em: Emitter) {
             Command::Registry { me, share, .. } => {
                 registry_share = share;
                 let now = crate::app::now_ms() / 1000;
-                em.emit(Event::Registry(crate::registry::Answer { now, users: vec![(me, share.then_some((now - 122 * 86_400, now)))] }));
+                em.emit(Event::Registry(crate::registry::Answer { now, every: None, users: vec![(me, share.then_some((now - 122 * 86_400, now)))] }));
             }
             Command::RegistryLookup(users) => {
                 let now = crate::app::now_ms() / 1000;
@@ -1846,7 +1846,7 @@ pub async fn run(mut rx: UnboundedReceiver<Command>, em: Emitter) {
                     FERRIS => Some((now - 365 * 86_400, now - 3 * 86_400)),
                     _ => None,
                 };
-                em.emit(Event::Registry(crate::registry::Answer { now, users: users.into_iter().map(|id| (id, row(id))).collect() }));
+                em.emit(Event::Registry(crate::registry::Answer { now, every: None, users: users.into_iter().map(|id| (id, row(id))).collect() }));
             }
             Command::SpotifyPlay { .. } => em.emit(Event::Error("Listen Along needs a real account (this is the demo).".into())),
             Command::SendFriendRequest { name, .. } => em.emit(Event::FriendRequest(Ok(name))),
