@@ -42,7 +42,7 @@ pub enum EmojiSlot {
     Reaction,
     /// The tag being created or edited.
     Tag,
-    /// Server Profile: the emoji of a trait (this one; past the last: a new trait).
+    /// Server Profile: the emoji in one of five trait slots.
     /// Discord takes only Unicode emoji there.
     Trait(usize),
     /// Server Settings: the icon of the role being edited.
@@ -1209,7 +1209,6 @@ impl RustCord {
                 // Discord offers a server's own emoji here, and Unicode ones
                 // (an own one that stopped being available isn't one).
                 if matches!(slot, EmojiSlot::Trait(_)) && matches!(picked, PickedEmoji::Custom { .. }) {
-                    self.toast(crate::i18n::tr("Traits can only have a standard emoji."), true);
                     return;
                 }
                 if let PickedEmoji::Custom { id, .. } = &picked {

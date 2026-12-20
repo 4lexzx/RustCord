@@ -444,11 +444,15 @@ impl GuildDraft {
     }
 }
 
+// Only one Server Settings editor is open. Evict the previous image
+// before replacing it so repeated picks cannot fill the texture cache.
+const ICON_PREVIEW: &str = "bytes://ss-icon-preview.png";
+
 #[derive(Clone)]
 enum IconEdit {
     Keep,
     Remove,
-    New { data_uri: Arc<str>, preview: Arc<[u8]>, uri: String },
+    New { data_uri: Arc<str> },
 }
 
 #[derive(Clone, PartialEq)]
@@ -583,7 +587,7 @@ enum Modal {
 /// A Discord call in flight and what to do with its answer.
 #[derive(Clone)]
 enum Pending {
-    SaveGuild,
+    SaveGuild(Option<Value>),
     /// Server Profile's banner, traits, description and games.
     SaveProfile,
     SaveTag,
@@ -614,8 +618,8 @@ enum Pending {
 impl Pending {
     fn failure(&self) -> &'static str {
         match self {
-            Pending::SaveGuild => "Couldn't save the server settings",
-            Pending::SaveProfile => "Couldn't save the Server Profile",
+            Pending::SaveGuild(_) => "Couldn't save the server settings",
+            Pending::SaveProfile => "Something went wrong",
             Pending::SaveTag => "Couldn't save the Server Tag",
             Pending::SaveRole => "Couldn't save the role",
             Pending::CreateRole => "Couldn't create a role",
@@ -642,7 +646,7 @@ impl Pending {
     }
 
     fn is_save(&self) -> bool {
-        matches!(self, Pending::SaveGuild | Pending::SaveProfile | Pending::SaveTag | Pending::SaveRole | Pending::SaveChannel | Pending::SaveOverwrite(_))
+        matches!(self, Pending::SaveGuild(_) | Pending::SaveProfile | Pending::SaveTag | Pending::SaveRole | Pending::SaveChannel | Pending::SaveOverwrite(_))
     }
 }
 
@@ -665,6 +669,7 @@ struct Ss {
     /// Server Profile: what `/guilds/{id}/profile` holds, and the game search's words.
     profile: Option<Edit<ProfileDraft>>,
     game_query: String,
+    profile_ui: profile_page::ProfileUi,
     // Server → Server Tag
     tag: Option<Edit<TagDraft>>,
     tag_ui: TagUi,
@@ -705,6 +710,7 @@ impl Ss {
             icon: IconEdit::Keep,
             profile: None,
             game_query: String::new(),
+            profile_ui: Default::default(),
             tag: None,
             tag_ui: TagUi::default(),
             role_sel: None,
@@ -912,9 +918,9 @@ impl RustCord {
         self.open_server_settings(guild);
         if self.ss_pages(Target::Server(guild)).contains(&Page::Roles) {
             let ctx = self.ctx.clone();
-            if let Some(mut st) = ctx.data(|d| d.get_temp::<Ss>(state_id())) {
+            if let Some(mut st) = ctx.data(|d| d.get_temp::<Option<Ss>>(state_id()).flatten()) {
                 st.page = Page::Roles;
-                ctx.data_mut(|d| d.insert_temp(state_id(), st));
+                ctx.data_mut(|d| d.insert_temp(state_id(), Some(st)));
             }
         }
     }
@@ -924,9 +930,9 @@ impl RustCord {
     pub fn open_server_role(&mut self, guild: Id, role: Id) {
         self.open_server_roles(guild);
         let ctx = self.ctx.clone();
-        if let Some(mut st) = ctx.data(|d| d.get_temp::<Ss>(state_id())).filter(|st| st.page == Page::Roles) {
+        if let Some(mut st) = ctx.data(|d| d.get_temp::<Option<Ss>>(state_id()).flatten()).filter(|st| st.page == Page::Roles) {
             st.role_sel = Some(role);
-            ctx.data_mut(|d| d.insert_temp(state_id(), st));
+            ctx.data_mut(|d| d.insert_temp(state_id(), Some(st)));
         }
     }
 
@@ -937,9 +943,9 @@ impl RustCord {
         self.open_server_settings(guild);
         if self.ss_pages(Target::Server(guild)).contains(&Page::Tag) {
             let ctx = self.ctx.clone();
-            if let Some(mut st) = ctx.data(|d| d.get_temp::<Ss>(state_id())) {
+            if let Some(mut st) = ctx.data(|d| d.get_temp::<Option<Ss>>(state_id()).flatten()) {
                 st.page = Page::Tag;
-                ctx.data_mut(|d| d.insert_temp(state_id(), st));
+                ctx.data_mut(|d| d.insert_temp(state_id(), Some(st)));
             }
         }
     }
@@ -951,9 +957,9 @@ impl RustCord {
         self.open_server_settings(guild);
         let Some(page) = page_for_key(key).filter(|p| self.ss_pages(Target::Server(guild)).contains(p)) else { return };
         let ctx = self.ctx.clone();
-        if let Some(mut st) = ctx.data(|d| d.get_temp::<Ss>(state_id())) {
+        if let Some(mut st) = ctx.data(|d| d.get_temp::<Option<Ss>>(state_id()).flatten()) {
             st.page = page;
-            ctx.data_mut(|d| d.insert_temp(state_id(), st));
+            ctx.data_mut(|d| d.insert_temp(state_id(), Some(st)));
         }
     }
 
@@ -966,7 +972,7 @@ impl RustCord {
     pub fn open_forum_setup(&mut self, channel: Id, step: ForumSetup) {
         self.open_channel_settings(channel);
         let ctx = self.ctx.clone();
-        let Some(mut st) = ctx.data(|d| d.get_temp::<Ss>(state_id())) else { return };
+        let Some(mut st) = ctx.data(|d| d.get_temp::<Option<Ss>>(state_id()).flatten()) else { return };
         match step {
             ForumSetup::Permissions => {
                 if self.ss_pages(st.target).contains(&Page::ChPerms) {
@@ -981,7 +987,7 @@ impl RustCord {
                 self.open_emoji_picker(target, at);
             }
         }
-        ctx.data_mut(|d| d.insert_temp(state_id(), st));
+        ctx.data_mut(|d| d.insert_temp(state_id(), Some(st)));
     }
 
     /// Open Channel Settings for `channel`.
@@ -1007,24 +1013,27 @@ impl RustCord {
                 m.surrender_focus(f);
             }
         });
-        self.ctx.data_mut(|d| d.insert_temp(state_id(), st));
+        self.ctx.data_mut(|d| d.insert_temp(state_id(), Some(st)));
     }
 
     /// Close Server / Channel Settings without asking about unsaved changes
     /// (after the server changed hands, as Discord does).
     pub fn close_server_settings(&self) {
-        self.ctx.data_mut(|d| d.remove::<Ss>(state_id()));
+        self.ctx.data_mut(|d| d.remove::<Option<Ss>>(state_id()));
     }
 
     /// Is Server / Channel Settings showing?
     pub fn server_settings_is_open(&self) -> bool {
-        self.ctx.data(|d| d.get_temp::<Ss>(state_id()).is_some())
+        self.ctx.data_mut(|d| d.get_temp_mut_or_default::<Option<Ss>>(state_id()).is_some())
     }
 
     /// Draws whichever settings screen is open (called every frame).
     pub fn server_settings_ui(&mut self, ctx: &egui::Context) {
-        let Some(mut st) = ctx.data(|d| d.get_temp::<Ss>(state_id())) else {
+        // Move the draft out while drawing. Cloning it also copies every game,
+        // trait and preview field on every frame.
+        let Some(mut st) = ctx.data_mut(|d| d.get_temp_mut_or_default::<Option<Ss>>(state_id()).take()) else {
             if std::mem::take(&mut self.server_settings_shown) {
+                ctx.forget_image(ICON_PREVIEW);
                 // Just closed: the audit log's pages (and the people they
                 // name) go with it; it loads afresh when opened anyway.
                 self.api_results.retain(|tag, _| !tag.starts_with("ss:audit"));
@@ -1037,9 +1046,10 @@ impl RustCord {
         self.server_settings_shown = true;
         // Logged out, or the server / channel is gone.
         if self.store.me.is_none() || !self.ss_target_alive(st.target) {
-            ctx.data_mut(|d| d.remove::<Ss>(state_id()));
+            ctx.data_mut(|d| d.remove::<Option<Ss>>(state_id()));
             return;
         }
+        let had_preview = matches!(st.icon, IconEdit::New { .. });
         let now = ctx.input(|i| i.time);
         self.ss_poll(&mut st);
         forum_settings::take_emoji(ctx, &mut st);
@@ -1071,8 +1081,22 @@ impl RustCord {
         for a in acts {
             self.ss_act(a, &mut st, now);
         }
+        if had_preview && !matches!(st.icon, IconEdit::New { .. }) {
+            ctx.forget_image(ICON_PREVIEW);
+        }
+        // Read the final text after input, including a clear or a pick in
+        // this frame. Do not send a stale query as the page closes.
+        if !st.close && st.page == Page::Overview && !st.saving() {
+            if let Some(words) = st.profile_ui.search(&st.game_query, &self.ctx, &mut self.compose.games) {
+                let tag = format!("{}{words}", super::game_mentions::TAG);
+                self.api(&tag, Method::GET, super::game_mentions::path(&words), None);
+            }
+        } else {
+            st.game_query.clear();
+            st.profile_ui.cancel_search();
+        }
         if st.close {
-            ctx.data_mut(|d| d.remove::<Ss>(state_id()));
+            ctx.data_mut(|d| d.remove::<Option<Ss>>(state_id()));
             return;
         }
         // The chat composer underneath mustn't keep the keyboard (chat.rs
@@ -1084,7 +1108,7 @@ impl RustCord {
         if now - st.nag_at < 1.0 {
             ctx.request_repaint();
         }
-        ctx.data_mut(|d| d.insert_temp(state_id(), st));
+        ctx.data_mut(|d| *d.get_temp_mut_or_default::<Option<Ss>>(state_id()) = Some(st));
     }
 }
 
@@ -1272,7 +1296,7 @@ impl RustCord {
             Target::Server(_) => None,
         };
         match p {
-            Pending::SaveGuild => {
+            Pending::SaveGuild(profile) => {
                 let Some(g) = guild else { return };
                 st.guild = Some(Edit::new(GuildDraft::from_value(&v)));
                 st.icon = IconEdit::Keep;
@@ -1287,11 +1311,25 @@ impl RustCord {
                     p.name = vstr(&v, "name").to_string();
                     p.icon_hash = v["icon"].as_str().map(String::from);
                 }
+                if let Some(Ok(Value::Object(card))) = self.api_results.get_mut(&tag_profile(g)) {
+                    if let Some(name) = v.get("name") {
+                        card.insert("name".into(), name.clone());
+                    }
+                    if let Some(icon) = v.get("icon") {
+                        card.insert("icon_hash".into(), icon.clone());
+                    }
+                }
                 self.api_results.insert(tag_guild(g), Ok(v));
+                // Finish the guild update before asking for the new profile.
+                // On failure the profile draft stays dirty for a manual retry.
+                if let Some(body) = profile {
+                    self.ss_send(st, Pending::SaveProfile, Method::PATCH, format!("/guilds/{g}/profile"), Some(body));
+                }
             }
             Pending::SaveProfile => {
                 let Some(g) = guild else { return };
-                st.profile = Some(Edit::new(ProfileDraft::from_value(&v)));
+                st.load_profile(&v);
+                st.tag = None;
                 // The tag card and the tag picker show the same profile.
                 if let Ok(profile) = discord::model::GuildProfile::deserialize(&v) {
                     self.guild_profiles.insert(g, Ok(profile));
@@ -1301,6 +1339,7 @@ impl RustCord {
             Pending::SaveTag => {
                 let Some(g) = guild else { return };
                 st.tag = Some(Edit::new(TagDraft::from_value(&v)));
+                st.load_profile(&v);
                 // The tag card and the tag picker show the same profile.
                 if let Ok(profile) = discord::model::GuildProfile::deserialize(&v) {
                     self.guild_profiles.insert(g, Ok(profile));
@@ -1440,31 +1479,18 @@ impl RustCord {
         match st.target {
             Target::Server(g) => match st.page {
                 Page::Overview | Page::Engagement | Page::BoostPerks => {
-                    let tag = tag_guild(g);
-                    self.api_get_once(&tag, format!("/guilds/{g}"));
                     if st.guild.is_none() {
+                        let tag = tag_guild(g);
+                        self.api_get_once(&tag, format!("/guilds/{g}"));
                         if let Some(Ok(v)) = self.api_result(&tag) {
                             st.guild = Some(Edit::new(GuildDraft::from_value(v)));
                         }
                     }
-                    if st.page == Page::Overview {
+                    if st.page == Page::Overview && st.profile.is_none() {
                         let tag = tag_profile(g);
                         self.api_get_once(&tag, format!("/guilds/{g}/profile"));
-                        if st.profile.is_none() {
-                            if let Some(Ok(v)) = self.api_result(&tag) {
-                                st.profile = Some(Edit::new(ProfileDraft::from_value(v)));
-                            }
-                        }
-                        // Games: Discord's search, asked as its web app asks.
-                        if !st.game_query.trim().is_empty() {
-                            let (ask, waiting) = self.compose.games.tick(&st.game_query, std::time::Instant::now());
-                            if let Some(words) = ask {
-                                let tag = format!("{}{words}", super::game_mentions::TAG);
-                                self.api(&tag, Method::GET, super::game_mentions::path(&words), None);
-                            }
-                            if waiting {
-                                self.ctx.request_repaint_after(std::time::Duration::from_millis(50));
-                            }
+                        if let Some(Ok(v)) = self.api_result(&tag) {
+                            st.load_profile(v);
                         }
                     }
                 }
@@ -1548,11 +1574,9 @@ impl RustCord {
                 };
                 match prepare_image(&path, 1024, 8 << 20) {
                     Ok(img) => {
-                        st.icon = IconEdit::New {
-                            data_uri: img.data_uri.into(),
-                            preview: img.bytes,
-                            uri: format!("bytes://ss-icon-{}.png", next_seq()),
-                        }
+                        self.ctx.forget_image(ICON_PREVIEW);
+                        self.ctx.include_bytes(ICON_PREVIEW, egui::load::Bytes::Shared(img.bytes));
+                        st.icon = IconEdit::New { data_uri: img.data_uri.into() };
                     }
                     Err(e) => self.toast(e, true),
                 }
@@ -1762,11 +1786,11 @@ impl RustCord {
                     return;
                 }
                 let mut b = Map::new();
-                if c.name != o.name {
+                if name != o.name {
                     b.insert("name".into(), json!(name));
                 }
                 // (On Server Profile the description goes with the profile.)
-                if c.description != o.description {
+                if st.page != Page::Overview && c.description != o.description {
                     let d = c.description.trim();
                     b.insert("description".into(), if d.is_empty() { Value::Null } else { json!(d) });
                 }
@@ -1799,22 +1823,24 @@ impl RustCord {
                 }
                 // Server Profile: the rest goes to the server's profile, only what changed.
                 let profile = match (&st.profile, st.page) {
-                    (Some(e), Page::Overview) => e.cur.body(&e.orig),
+                    (Some(e), Page::Overview) => {
+                        if let Err(error) = e.cur.validate() {
+                            self.toast(error, true);
+                            return;
+                        }
+                        e.cur.body(&e.orig)
+                    }
                     _ => Map::new(),
                 };
-                if profile.get("description").and_then(Value::as_str).is_some_and(|d| d.chars().count() > profile_page::DESCRIPTION_MAX) {
-                    self.toast(tr("Descriptions can be up to 300 characters long."), true);
-                    return;
-                }
                 if b.is_empty() && profile.is_empty() {
                     st.reset();
                     return;
                 }
+                let profile = (!profile.is_empty()).then_some(Value::Object(profile));
                 if !b.is_empty() {
-                    self.ss_send(st, Pending::SaveGuild, Method::PATCH, format!("/guilds/{g}"), Some(Value::Object(b)));
-                }
-                if !profile.is_empty() {
-                    self.ss_send(st, Pending::SaveProfile, Method::PATCH, format!("/guilds/{g}/profile"), Some(Value::Object(profile)));
+                    self.ss_send(st, Pending::SaveGuild(profile), Method::PATCH, format!("/guilds/{g}"), Some(Value::Object(b)));
+                } else if let Some(body) = profile {
+                    self.ss_send(st, Pending::SaveProfile, Method::PATCH, format!("/guilds/{g}/profile"), Some(body));
                 }
             }
             (Target::Server(g), Page::Tag) => {
@@ -2323,7 +2349,7 @@ impl RustCord {
             if !unlocked {
                 if btn(ui, t, Btn::Primary, "Unlock with Boosting", true).clicked() {
                     acts.push(Act::Run(Box::new(move |app: &mut RustCord| {
-                        app.ctx.data_mut(|d| d.remove::<Ss>(state_id()));
+                        app.ctx.data_mut(|d| d.remove::<Option<Ss>>(state_id()));
                         app.open_guild_page(g, super::guild_pages::GuildPage::Boosts);
                     })));
                 }
@@ -2357,7 +2383,7 @@ impl RustCord {
         if !super::guild_pages::has_feature(&gs.guild, "VANITY_URL") {
             if btn(ui, t, Btn::Primary, "Unlock with Boosting", true).clicked() {
                 acts.push(Act::Run(Box::new(move |app: &mut RustCord| {
-                    app.ctx.data_mut(|d| d.remove::<Ss>(state_id()));
+                    app.ctx.data_mut(|d| d.remove::<Option<Ss>>(state_id()));
                     app.open_guild_page(g, super::guild_pages::GuildPage::Boosts);
                 })));
             }

@@ -10,6 +10,24 @@ use eframe::egui::{
     Order, Rect, RichText, Sense, Stroke, TextEdit, Ui,
 };
 
+// Keep expensive layout and image lookup results only while the card or
+// game grid is on screen. Initialise outside the egui memory lock because
+// font layout and image loaders need the context themselves.
+#[derive(Default)]
+struct CardCache;
+
+impl<T: Send + Sync + 'static> egui::util::cache::ComputerMut<egui::Id, std::sync::Arc<std::sync::OnceLock<T>>> for CardCache {
+    fn compute(&mut self, _: egui::Id) -> std::sync::Arc<std::sync::OnceLock<T>> {
+        Default::default()
+    }
+}
+
+pub(super) fn card_cache<T: Send + Sync + 'static>(ui: &Ui, key: impl std::hash::Hash) -> std::sync::Arc<std::sync::OnceLock<T>> {
+    type Cache<T> = egui::util::cache::FrameCache<std::sync::Arc<std::sync::OnceLock<T>>, CardCache>;
+    let id = egui::Id::new((key, ui.ctx().pixels_per_point().to_bits(), crate::i18n::locale()));
+    ui.memory_mut(|memory| memory.caches.cache::<Cache<T>>().get(id))
+}
+
 pub(super) fn popup_shadow() -> Shadow {
     Shadow { offset: vec2(0.0, 4.0), blur: 16.0, spread: 0.0, color: Color32::from_black_alpha(110) }
 }
@@ -39,6 +57,9 @@ impl RustCord {
         // community content.)
         let rules = match picker.target {
             PickerTarget::Insert { .. } => self.message_emoji_rules(channel),
+            PickerTarget::Settings { slot: crate::features::EmojiSlot::Trait(_), .. } => {
+                crate::features::EmojiRules { here: None, nitro: false, external: false, fake: false }
+            }
             PickerTarget::Settings { .. } => crate::features::EmojiRules { nitro: true, external: false, ..self.emoji_rules(channel) },
             _ => self.emoji_rules(channel),
         };
@@ -275,7 +296,7 @@ impl RustCord {
         // otherwise come back at its old place in the stack).
         ctx.move_to_top(egui::LayerId::new(Order::Foreground, egui::Id::new("tag_popout")));
         let t = self.theme.clone();
-        let data = self.guild_profiles.get(&guild).cloned();
+        let data = self.guild_profiles.get(&guild);
         let member = self.store.guilds.contains_key(&guild);
         let mut go = false;
         const W: f32 = 300.0;
@@ -291,8 +312,8 @@ impl RustCord {
                     .shadow(popup_shadow())
                     .show(ui, |ui| {
                         ui.set_width(W);
-                        let p = match &data {
-                            Some(Ok(p)) => p.clone(),
+                        let p = match data {
+                            Some(Ok(p)) => p,
                             Some(Err(e)) => {
                                 Frame::none().inner_margin(16.0).show(ui, |ui| {
                                     ui.label(RichText::new(crate::i18n::trf("Couldn't load this server: {error}", &[("error", &e)])).color(t.text_muted));
@@ -305,7 +326,7 @@ impl RustCord {
                             }
                         };
                         let icon = p.icon_url().map(|u| egui::ImageSource::from(super::anim(&u)));
-                        self.guild_card(ui, &t, &p, W, icon, 3, |ui| {
+                        self.guild_card(ui, &t, p, W, icon, 3, |ui| {
                             if member {
                                 ui.add_space(4.0);
                                 go = super::button::Button::new(super::button::Look::Positive, "Go to Server").width(ui.available_width()).show(ui, &t).clicked();
@@ -326,7 +347,22 @@ impl RustCord {
     /// games and traits (`max_traits` of them, then "+ N more"); `footer`
     /// adds what goes under them.
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn guild_card(&self, ui: &mut Ui, t: &crate::style::Theme, p: &discord::model::GuildProfile, w: f32, icon_src: Option<egui::ImageSource<'static>>, max_traits: usize, footer: impl FnOnce(&mut Ui)) {
+    pub(super) fn guild_card(&self, ui: &mut Ui, t: &crate::style::Theme, p: &discord::model::GuildProfile, w: f32, icon_src: Option<egui::ImageSource<'_>>, max_traits: usize, footer: impl FnOnce(&mut Ui)) {
+        let cached = card_cache(ui, ("guild_card", p.id, &p.name, &p.description, p.online_count, p.member_count,
+            w.to_bits(), t.header_primary, t.text_muted, t.text_normal));
+        let (name, description, online, members, established) = cached.get_or_init(|| {
+            let est = chrono::DateTime::from_timestamp_millis(p.id.timestamp_ms() as i64)
+                .map(|d| crate::i18n::trf("Est. {date}", &[("date", &crate::dates::format(&d.with_timezone(&chrono::Local), crate::dates::Format::ShortMonthYear))]))
+                .unwrap_or_default();
+            let muted = |text| ui.painter().layout_no_wrap(text, FontId::proportional(13.0), t.text_muted);
+            (
+                ui.painter().layout(p.name.clone(), bold_font(16.0), t.header_primary, w - 32.0),
+                ui.painter().layout(p.description.clone(), FontId::proportional(14.0), t.text_normal, w - 32.0),
+                muted(crate::i18n::trf("{n} Online", &[("n", &group_digits(p.online_count))])),
+                muted(crate::i18n::trf("{n} Members", &[("n", &group_digits(p.member_count))])),
+                muted(est),
+            )
+        });
         // Banner: the server's splash, else its brand colour.
         let (banner, _) = ui.allocate_exact_size(vec2(w, 96.0), Sense::hover());
         let top = egui::Rounding { nw: 12.0, ne: 12.0, sw: 0.0, se: 0.0 };
@@ -363,7 +399,7 @@ impl RustCord {
             ui.spacing_mut().item_spacing.y = 6.0;
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
-                ui.label(bold(&p.name).size(16.0).color(t.header_primary));
+                ui.label(name.clone());
                 if let Some(tag) = p.tag.as_deref() {
                     self.tag_chip(ui, tag, p.badge_url());
                 }
@@ -375,69 +411,65 @@ impl RustCord {
                     ui.painter().circle_filled(r.center(), 4.0, c);
                 };
                 dot(ui, Color32::from_rgb(0x23, 0xa5, 0x59));
-                ui.label(RichText::new(crate::i18n::trf("{n} Online", &[("n", &group_digits(p.online_count))])).size(13.0).color(t.text_muted));
+                ui.label(online.clone());
                 ui.add_space(6.0);
                 dot(ui, t.text_muted);
-                ui.label(RichText::new(crate::i18n::trf("{n} Members", &[("n", &group_digits(p.member_count))])).size(13.0).color(t.text_muted));
+                ui.label(members.clone());
             });
-            let est = chrono::DateTime::from_timestamp_millis(p.id.timestamp_ms() as i64)
-                .map(|d| crate::i18n::trf("Est. {date}", &[("date", &crate::dates::format(&d.with_timezone(&chrono::Local), crate::dates::Format::ShortMonthYear))]))
-                .unwrap_or_default();
-            ui.label(RichText::new(est).size(13.0).color(t.text_muted));
+            ui.label(established.clone());
             if !p.description.is_empty() {
-                ui.label(RichText::new(&p.description).size(14.0).color(t.text_normal));
+                ui.label(description.clone());
             }
             // The games it plays: their icons in a row.
-        if !p.game_application_ids.is_empty() {
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
-                for id in p.game_application_ids.iter().take(20) {
-                    let (r, resp) = ui.allocate_exact_size(vec2(24.0, 24.0), Sense::hover());
-                    match self.apps.get(id) {
-                        Some(app) => {
-                            if let Some(u) = app.icon_url() {
-                                egui::Image::new(u).rounding(6.0).paint_at(ui, r);
-                            } else {
+            if !p.game_application_ids.is_empty() {
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+                    for id in p.game_application_ids.iter().take(20) {
+                        let (r, resp) = ui.allocate_exact_size(vec2(24.0, 24.0), Sense::hover());
+                        match self.apps.get(id) {
+                            Some(app) => {
+                                let image = card_cache(ui, ("card_icon", id, &app.icon));
+                                if let Some(u) = image.get_or_init(|| app.icon_url()) {
+                                    egui::Image::new(u.as_str()).rounding(6.0).paint_at(ui, r);
+                                } else {
+                                    ui.painter().rect_filled(r, 6.0, crate::style::overlay(0.16));
+                                }
+                                resp.on_hover_text(&app.name);
+                            }
+                            None => {
+                                self.apps_wanted.borrow_mut().insert(*id);
                                 ui.painter().rect_filled(r, 6.0, crate::style::overlay(0.16));
                             }
-                            resp.on_hover_text(&app.name);
-                        }
-                        None => {
-                            self.apps_wanted.borrow_mut().insert(*id);
-                            ui.painter().rect_filled(r, 6.0, crate::style::overlay(0.16));
                         }
                     }
-                }
-            });
-        }
-        // Traits: `max_traits`, then "+ N more" (hover shows the rest as chips).
+                });
+            }
+            // Traits: `max_traits`, then "+ N more" (hover shows the rest as chips).
             if !p.traits.is_empty() {
                 let trait_chip = |ui: &mut Ui, tr: &discord::model::GuildTrait| {
+                    let chip = card_cache(ui, ("trait", &tr.label, tr.emoji_id, &tr.emoji_name, tr.emoji_animated, t.text_normal));
+                    let (label, image) = chip.get_or_init(|| (
+                        ui.painter().layout_no_wrap(tr.label.clone(), FontId::proportional(13.0), t.text_normal),
+                        super::emoji_image(tr.emoji_id, tr.emoji_name.as_deref(), tr.emoji_animated),
+                    ));
+                    let width = label.size().x + 22.0 + if image.is_some() { 21.0 } else { 0.0 };
+                    if ui.available_size_before_wrap().x < width {
+                        ui.end_row();
+                    }
                     Frame::none().stroke(Stroke::new(1.0_f32, t.border_subtle)).rounding(14.0).inner_margin(Margin::symmetric(10.0, 4.0)).show(ui, |ui| {
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 5.0;
-                            if let Some(u) = super::emoji_image(tr.emoji_id, tr.emoji_name.as_deref(), tr.emoji_animated) {
-                                ui.add(egui::Image::new(u).fit_to_exact_size(vec2(16.0, 16.0)));
+                            if let Some(u) = image {
+                                ui.add(egui::Image::new(u.as_str()).fit_to_exact_size(vec2(16.0, 16.0)));
                             }
-                            ui.add(Label::new(RichText::new(&tr.label).size(13.0).color(t.text_normal)).extend());
+                            ui.add(Label::new(label.clone()).extend());
                         });
                     });
-                };
-                // Chip width up front, so a chip that won't fit starts a new row.
-                let chip_w = |ui: &Ui, label: &str, emoji: bool| {
-                    let text = ui.fonts(|f| f.layout_no_wrap(label.to_string(), FontId::proportional(13.0), Color32::WHITE).size().x);
-                    text + 22.0 + if emoji { 21.0 } else { 0.0 }
                 };
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
                     for tr in p.traits.iter().take(max_traits) {
-                        if ui.available_size_before_wrap().x < chip_w(ui, &tr.label, true) {
-                            ui.end_row();
-                        }
                         trait_chip(ui, tr);
-                    }
-                    if p.traits.len() > max_traits && ui.available_size_before_wrap().x < chip_w(ui, "+ 2 more", false) {
-                        ui.end_row();
                     }
                     if p.traits.len() > max_traits {
                         let more = Frame::none().stroke(Stroke::new(1.0_f32, t.border_subtle)).rounding(14.0).inner_margin(Margin::symmetric(10.0, 4.0)).show(ui, |ui| {
@@ -446,9 +478,11 @@ impl RustCord {
                         let rest = &p.traits[max_traits..];
                         more.response.on_hover_ui(|ui| {
                             ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
-                            for tr in rest {
-                                trait_chip(ui, tr);
-                            }
+                            ui.horizontal_wrapped(|ui| {
+                                for tr in rest.iter().take(5) {
+                                    trait_chip(ui, tr);
+                                }
+                            });
                         });
                     }
                 });

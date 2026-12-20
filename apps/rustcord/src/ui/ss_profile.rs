@@ -39,7 +39,7 @@ pub(super) const BANNERS: [(u32, u32); 10] = [
 /// A trait: a word or two about the server, with a Unicode emoji.
 #[derive(Clone, PartialEq, Debug, Default)]
 pub(super) struct TraitDraft {
-    /// (Only set by Discord's older traits; kept as it was.)
+    /// Keep custom emoji from legacy traits until replaced.
     emoji_id: Option<Id>,
     pub emoji: Option<String>,
     animated: bool,
@@ -52,38 +52,41 @@ pub(super) struct ProfileDraft {
     pub description: String,
     /// The banner: `brand_color_primary` (None: never chosen).
     pub brand: Option<u32>,
-    pub traits: Vec<TraitDraft>,
+    custom_banner: Option<String>,
+    pub traits: [TraitDraft; MAX_TRAITS],
     pub games: Vec<Id>,
 }
 
 impl ProfileDraft {
     pub fn from_value(v: &Value) -> Self {
-        let mut traits: Vec<(i64, TraitDraft)> = v["traits"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .map(|t| {
-                let d = TraitDraft {
-                    emoji_id: vid(t, "emoji_id"),
-                    emoji: t["emoji_name"].as_str().filter(|s| !s.is_empty()).map(String::from),
-                    animated: vbool(t, "emoji_animated"),
-                    label: vstr(t, "label").to_string(),
-                };
-                (t["position"].as_i64().unwrap_or(0), d)
-            })
-            .collect();
-        traits.sort_by_key(|(p, _)| *p);
+        let mut traits = <[TraitDraft; MAX_TRAITS]>::default();
+        for (i, t) in v["traits"].as_array().into_iter().flatten().take(MAX_TRAITS).enumerate() {
+            let pos = t["position"].as_u64().unwrap_or(i as u64);
+            let Some(slot) = traits.get_mut(pos as usize) else { continue };
+            *slot = TraitDraft {
+                emoji_id: vid(t, "emoji_id"),
+                emoji: t["emoji_name"].as_str().filter(|s| !s.is_empty() && s.len() <= 128).map(String::from),
+                animated: vbool(t, "emoji_animated"),
+                label: vstr(t, "label").chars().take(TRAIT_MAX).collect(),
+            };
+        }
         Self {
-            description: vstr(v, "description").to_string(),
+            description: vstr(v, "description").chars().take(DESCRIPTION_MAX).collect(),
             brand: v["brand_color_primary"].as_str().and_then(|s| u32::from_str_radix(s.trim_start_matches('#'), 16).ok()),
-            traits: traits.into_iter().map(|(_, t)| t).take(MAX_TRAITS).collect(),
-            games: v["game_application_ids"].as_array().into_iter().flatten().filter_map(Id::from_value).collect(),
+            custom_banner: v["custom_banner_hash"].as_str().filter(|s| s.len() <= 128).map(String::from),
+            traits,
+            games: v["game_application_ids"].as_array().into_iter().flatten().filter_map(Id::from_value).take(MAX_GAMES).collect(),
         }
     }
 
-    /// The traits as saved: those with a label.
-    fn kept_traits(&self) -> Vec<&TraitDraft> {
-        self.traits.iter().filter(|t| !t.label.trim().is_empty()).collect()
+    pub(super) fn validate(&self) -> Result<(), String> {
+        for (index, t) in self.traits.iter().enumerate() {
+            if (t.emoji_id.is_some() || t.emoji.is_some()) && t.label.trim().is_empty() {
+                let field = trf("Trait {index}", &[("index", &(index + 1))]);
+                return Err(format!("{field}: {}", tr("This field is required.")));
+            }
+        }
+        Ok(())
     }
 
     /// The `PATCH /guilds/{id}/profile` body: only what changed from `orig`.
@@ -91,26 +94,28 @@ impl ProfileDraft {
         let mut b = Map::new();
         if self.description.trim() != orig.description.trim() {
             let d = self.description.trim();
-            b.insert("description".into(), if d.is_empty() { Value::Null } else { json!(d) });
+            b.insert("description".into(), json!(d));
         }
-        if let (Some(c), true) = (self.brand, self.brand != orig.brand) {
-            b.insert("brand_color_primary".into(), json!(format!("#{c:06x}")));
+        if self.brand != orig.brand {
+            b.insert("brand_color_primary".into(), json!(self.brand.map(|c| format!("#{c:06x}"))));
         }
-        if self.kept_traits() != orig.kept_traits() {
-            let traits: Vec<Value> = self
-                .kept_traits()
-                .iter()
-                .enumerate()
-                .map(|(i, t)| {
-                    json!({
-                        "emoji_id": t.emoji_id.map(|id| id.to_string()),
-                        "emoji_name": t.emoji,
-                        "emoji_animated": t.animated,
-                        "label": t.label.trim(),
-                        "position": i,
-                    })
-                })
-                .collect();
+        if orig.custom_banner.is_some() && self.custom_banner.is_none() {
+            b.insert("custom_banner".into(), Value::Null);
+        }
+        if self.traits.iter().zip(&orig.traits).any(|(a, b)| {
+            a.label.trim() != b.label.trim() || a.emoji != b.emoji || a.emoji_id != b.emoji_id || a.animated != b.animated
+        }) {
+            let traits = self.traits.iter().enumerate().filter(|(_, t)| !t.label.trim().is_empty()).map(|(i, t)| {
+                let mut item = json!({ "label": t.label.trim(), "position": i });
+                if let Some(id) = t.emoji_id {
+                    item["emoji_id"] = json!(id.to_string());
+                }
+                if let Some(name) = &t.emoji {
+                    item["emoji_name"] = json!(name);
+                    item["emoji_animated"] = json!(t.animated);
+                }
+                item
+            }).collect();
             b.insert("traits".into(), Value::Array(traits));
         }
         if self.games != orig.games {
@@ -128,20 +133,92 @@ impl ProfileDraft {
     }
 }
 
-/// An emoji picked for trait `i` (past the last: a new trait).
+/// Replace the emoji without disturbing the label or other slots.
 pub(super) fn set_trait_emoji(d: &mut ProfileDraft, i: usize, emoji: String) {
     if let Some(t) = d.traits.get_mut(i) {
         t.emoji = Some(emoji);
         t.emoji_id = None;
         t.animated = false;
-    } else if d.traits.len() < MAX_TRAITS {
-        d.traits.push(TraitDraft { emoji: Some(emoji), ..Default::default() });
     }
 }
 
-/// Where the words typed in the "Add a trait" box wait.
-pub(super) fn new_trait_id(g: Id) -> egui::Id {
-    egui::Id::new(("ss_new_trait", g.0))
+#[derive(Clone, Default)]
+pub(super) struct ProfileUi {
+    card: GuildProfile,
+    applied: Option<ProfileDraft>,
+    played: Vec<Id>,
+    suggestions: Vec<Id>,
+    raw: String,
+    words: Option<String>,
+    due: Option<std::time::Instant>,
+}
+
+impl Ss {
+    pub(super) fn load_profile(&mut self, value: &Value) {
+        let draft = ProfileDraft::from_value(value);
+        self.profile_ui.card = GuildProfile::deserialize(value).unwrap_or_default();
+        self.profile_ui.applied = None;
+        // Retain enough candidates to fill two rows even after all 20
+        // chosen games are filtered out. Never sort an unbounded response.
+        let mut scores: Vec<_> = value["game_activity"].as_object().into_iter().flatten().take(512)
+            .filter_map(|(id, a)| Some((a["activity_score"].as_f64().unwrap_or(0.0), Id(id.parse().ok()?))))
+            .collect();
+        scores.sort_unstable_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+        self.profile_ui.played = scores.into_iter().take(MAX_GAMES + 12).map(|(_, id)| id).collect();
+        self.profile = Some(Edit::new(draft));
+    }
+}
+
+impl ProfileUi {
+    fn update(&mut self, g: Id, name: &str, draft: &ProfileDraft) {
+        self.card.id = g;
+        if self.card.name != name {
+            name.clone_into(&mut self.card.name);
+        }
+        if self.applied.as_ref() == Some(draft) {
+            return;
+        }
+        if self.applied.as_ref().is_none_or(|old| old.games != draft.games) {
+            self.suggestions.clear();
+            self.suggestions.extend(self.played.iter().copied().filter(|id| !draft.games.contains(id)).take(12));
+            self.card.game_application_ids.clone_from(&draft.games);
+        }
+        self.card.custom_banner_hash.clone_from(&draft.custom_banner);
+        self.card.description = draft.description.trim().to_owned();
+        self.card.brand_color_primary = draft.brand.map(|c| format!("#{c:06x}"));
+        self.card.traits = draft.traits.iter().filter(|t| !t.label.trim().is_empty())
+            .map(|t| discord::model::GuildTrait { emoji_id: t.emoji_id, emoji_name: t.emoji.clone(), emoji_animated: t.animated, label: t.label.trim().to_owned() })
+            .collect();
+        self.applied = Some(draft.clone());
+    }
+
+    // Settings waits for a pause even on the first key. Share the
+    // composer's cache and outstanding requests without driving its timer.
+    fn changed(&mut self, raw: &str, now: std::time::Instant) {
+        if self.raw != raw {
+            raw.clone_into(&mut self.raw);
+            self.words = game_mentions::normalise(raw);
+            self.due = self.words.as_ref().map(|_| now + game_mentions::PAUSE);
+        }
+    }
+
+    pub(super) fn cancel_search(&mut self) {
+        self.raw.clear();
+        self.words = None;
+        self.due = None;
+    }
+
+    pub(super) fn search(&mut self, raw: &str, ctx: &egui::Context, games: &mut game_mentions::GameSearch) -> Option<String> {
+        let now = std::time::Instant::now();
+        self.changed(raw, now);
+        let due = self.due?;
+        if due > now {
+            ctx.request_repaint_after(due - now);
+            return None;
+        }
+        self.due = None;
+        games.ask(self.words.as_deref()?, now)
+    }
 }
 
 /// A section's heading and the line under it, as Discord's page has them.
@@ -184,22 +261,25 @@ impl RustCord {
     /// Server → Server Profile.
     pub(super) fn ss_overview(&self, ui: &mut Ui, t: &Theme, st: &mut Ss, acts: &mut Vec<Act>, g: Id) {
         title(ui, t, "Server Profile");
-        help(ui, t, "Customise how your server appears in invite links and, if enabled, in Server Discovery and Announcement Channel messages.");
+        help(ui, t, "Customise how your server appears in invite links and, if enabled, in Server Discovery and Announcement Channel messages");
         ui.add_space(20.0);
         let Some(gs) = self.store.guilds.get(&g) else { return };
         if st.guild.is_none() {
             self.ss_loaded(ui, t, &tag_guild(g), &format!("/guilds/{g}"), acts);
             return;
         }
-        let total = ui.available_width();
+        let total = ui.available_width().max(1.0);
         let wide = total >= FORM_MIN + 32.0 + CARD_W;
         let form_w = if wide { total - 32.0 - CARD_W } else { total };
         ui.horizontal_top(|ui| {
             ui.vertical(|ui| {
                 ui.set_width(form_w);
-                self.ss_profile_form(ui, t, st, acts, g, form_w);
+                if let (Some(guild), Some(profile)) = (&st.guild, &st.profile) {
+                    st.profile_ui.update(g, &guild.cur.name, &profile.cur);
+                }
+                ui.add_enabled_ui(!st.saving(), |ui| self.ss_profile_form(ui, t, st, acts, g, form_w));
             });
-            if wide {
+            if wide && st.profile.is_some() {
                 ui.add_space(32.0 - ui.spacing().item_spacing.x);
                 ui.vertical(|ui| {
                     ui.set_width(CARD_W);
@@ -207,11 +287,15 @@ impl RustCord {
                 });
             }
         });
+        if !wide && total >= CARD_W && st.profile.is_some() {
+            ui.add_space(16.0);
+            self.ss_profile_card(ui, t, st, g, gs);
+        }
     }
 
     fn ss_profile_form(&self, ui: &mut Ui, t: &Theme, st: &mut Ss, acts: &mut Vec<Act>, g: Id, w: f32) {
         let Some(gs) = self.store.guilds.get(&g) else { return };
-        let Ss { guild, icon: icon_edit, profile, game_query, .. } = st;
+        let Ss { guild, icon: icon_edit, profile, game_query, profile_ui, .. } = st;
         let Some(edit) = guild.as_mut() else { return };
         let d = &mut edit.cur;
 
@@ -244,14 +328,22 @@ impl RustCord {
         divider(ui, t);
 
         heading(ui, t, "Banner", None);
-        let sw = ((w - 4.0 * GAP) / 5.0).floor();
+        let sw = ((w - 4.0 * GAP) / 5.0).floor().max(8.0);
         let sh = (sw * 0.56).clamp(40.0, 64.0);
         for row in BANNERS.chunks(5) {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = GAP;
                 for preset in row {
-                    if banner_swatch(ui, t, vec2(sw, sh), *preset, p.brand.is_some_and(|b| near(b, preset.0))).clicked() {
-                        p.brand = Some(preset.0);
+                    // The first swatch restores the icon-derived default.
+                    let colour = (preset != &BANNERS[0]).then_some(preset.0);
+                    let selected = p.custom_banner.is_none() && match (colour, p.brand) {
+                        (Some(x), Some(y)) => near(x, y),
+                        (None, None) => true,
+                        _ => false,
+                    };
+                    if banner_swatch(ui, t, vec2(sw, sh), *preset, selected).clicked() {
+                        p.brand = colour;
+                        p.custom_banner = None;
                     }
                 }
             });
@@ -259,33 +351,29 @@ impl RustCord {
         }
         divider(ui, t);
 
-        heading(ui, t, "Traits", Some("Add up to 5 traits to show off your server's interests and personality."));
+        heading(ui, t, "Traits", Some("Add up to 5 traits to show off your server’s interests and personality."));
         self.ss_traits(ui, t, p, acts, g, w);
         divider(ui, t);
 
         heading(ui, t, "Description", Some("How did your server get started? Why should people join?"));
-        input(ui, t, egui::Id::new("ss_guild_description"), &mut p.description, "Tell people what your server is about", 3, DESCRIPTION_MAX, w);
+        input(ui, t, egui::Id::new("ss_guild_description"), &mut p.description, "Tell the world a bit about this server.", 3, DESCRIPTION_MAX, w);
         divider(ui, t);
 
         heading(ui, t, "Games", Some("What games does your server play?"));
-        self.ss_games(ui, t, p, game_query, g, w);
+        self.ss_games(ui, t, p, game_query, profile_ui, g, w);
     }
 
-    /// The traits, three to a row, each with its emoji, its words and an ×;
-    /// then a box for a new one while there are fewer than five.
+    /// Five stable slots. Clearing a trait leaves later positions intact.
     fn ss_traits(&self, ui: &mut Ui, t: &Theme, p: &mut ProfileDraft, acts: &mut Vec<Act>, g: Id, w: f32) {
-        let cw = ((w - 2.0 * GAP) / 3.0).floor();
+        let cols = ((w / 140.0).floor() as usize).clamp(1, 3);
+        let cw = ((w + GAP) / cols as f32 - GAP).floor().max(90.0);
         let channel = self.store.guilds.get(&g).and_then(|gs| gs.channels.first().copied());
-        let mut remove = None;
-        let new_id = new_trait_id(g);
-        let mut new_text: String = ui.data(|d| d.get_temp(new_id)).unwrap_or_default();
-        let mut add = false;
-        let cells = p.traits.len() + usize::from(p.traits.len() < MAX_TRAITS);
-        for row in 0..cells.div_ceil(3) {
+        for (row, traits) in p.traits.chunks_mut(cols).enumerate() {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = GAP;
-                for i in row * 3..(row * 3 + 3).min(cells) {
-                    let existing = i < p.traits.len();
+                for (col, slot) in traits.iter_mut().enumerate() {
+                    let i = row * cols + col;
+                    let existing = !slot.label.is_empty() || slot.emoji.is_some() || slot.emoji_id.is_some();
                     Frame::none()
                         .fill(Color32::from_black_alpha(31))
                         .rounding(8.0)
@@ -297,10 +385,11 @@ impl RustCord {
                                 ui.spacing_mut().item_spacing.x = 6.0;
                                 // The emoji: click for the picker.
                                 let (er, eresp) = ui.allocate_exact_size(vec2(24.0, 24.0), Sense::click());
-                                let eresp = eresp.on_hover_text(tr("Select emoji")).on_hover_cursor(CursorIcon::PointingHand);
-                                let emoji = p.traits.get(i).and_then(|tr| super::super::emoji_image(tr.emoji_id, tr.emoji.as_deref(), tr.animated));
-                                match emoji {
-                                    Some(u) => egui::Image::new(u).paint_at(ui, er.shrink(2.0)),
+                                let eresp = eresp.on_hover_ui(|ui| { ui.label(trf("Add emoji for trait {index}", &[("index", &(i + 1))])); }).on_hover_cursor(CursorIcon::PointingHand);
+                                eresp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), trf("Add emoji for trait {index}", &[("index", &(i + 1))])));
+                                let emoji = super::super::popups::card_cache(ui, ("trait_image", slot.emoji_id, &slot.emoji, slot.animated));
+                                match emoji.get_or_init(|| super::super::emoji_image(slot.emoji_id, slot.emoji.as_deref(), slot.animated)) {
+                                    Some(u) => egui::Image::new(u.as_str()).paint_at(ui, er.shrink(2.0)),
                                     None => {
                                         let c = if eresp.hovered() { t.interactive_hover } else { t.interactive_normal };
                                         ui.painter().text(er.center(), Align2::CENTER_CENTER, icon::EMOJI, icon_font(16.0), c);
@@ -316,33 +405,16 @@ impl RustCord {
                                     }
                                 }
                                 let text_w = (ui.available_width() - if existing { 26.0 } else { 0.0 }).max(30.0);
-                                if existing {
-                                    ui.add(
-                                        TextEdit::singleline(&mut p.traits[i].label)
-                                            .id(egui::Id::new(("ss_trait", g.0, i)))
-                                            .frame(false)
-                                            .char_limit(TRAIT_MAX)
-                                            .desired_width(text_w)
-                                            .font(FontId::proportional(15.0))
-                                            .text_color(t.text_normal),
-                                    );
-                                    if icon_button(ui, t, icon::X_SMALL_BOLD, true).on_hover_text(tr("Remove")).clicked() {
-                                        remove = Some(i);
-                                    }
-                                } else {
-                                    let r = ui.add(
-                                        TextEdit::singleline(&mut new_text)
-                                            .id(new_id.with("edit"))
-                                            .frame(false)
-                                            .hint_text(tr("Add a trait"))
-                                            .char_limit(TRAIT_MAX)
-                                            .desired_width(text_w)
-                                            .font(FontId::proportional(15.0))
-                                            .text_color(t.text_normal),
-                                    );
-                                    if r.lost_focus() && !new_text.trim().is_empty() {
-                                        add = true;
-                                    }
+                                ui.add(TextEdit::singleline(&mut slot.label)
+                                    .id(egui::Id::new(("ss_trait", g.0, i)))
+                                    .frame(false)
+                                    .char_limit(TRAIT_MAX)
+                                    .desired_width(text_w)
+                                    .font(FontId::proportional(15.0))
+                                    .text_color(t.text_normal))
+                                    .on_hover_ui(|ui| { ui.label(trf("Trait {index}", &[("index", &(i + 1))])); });
+                                if existing && icon_button(ui, t, icon::X_SMALL_BOLD, true).on_hover_text(tr("Remove")).clicked() {
+                                    *slot = TraitDraft::default();
                                 }
                             });
                         });
@@ -350,19 +422,12 @@ impl RustCord {
             });
             ui.add_space(GAP - ui.spacing().item_spacing.y);
         }
-        if let Some(i) = remove {
-            p.traits.remove(i);
-        }
-        if add && p.traits.len() < MAX_TRAITS {
-            p.traits.push(TraitDraft { label: new_text.trim().to_string(), ..Default::default() });
-            new_text.clear();
-        }
-        ui.data_mut(|d| d.insert_temp(new_id, new_text));
     }
 
     /// The game search, the games chosen (click one to take it away), and
     /// the games the members play that aren't chosen (click one to add it).
-    fn ss_games(&self, ui: &mut Ui, t: &Theme, p: &mut ProfileDraft, query: &mut String, g: Id, w: f32) {
+    #[allow(clippy::too_many_arguments)]
+    fn ss_games(&self, ui: &mut Ui, t: &Theme, p: &mut ProfileDraft, query: &mut String, cache: &ProfileUi, g: Id, w: f32) {
         // The search box, Discord's results under it while there are words.
         let r = Frame::none()
             .fill(Color32::from_black_alpha(31))
@@ -371,11 +436,14 @@ impl RustCord {
             .inner_margin(Margin::symmetric(10.0, 8.0))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
+                    if p.games.len() >= MAX_GAMES {
+                        ui.disable();
+                    }
                     let edit = ui.add(
                         TextEdit::singleline(query)
                             .id(egui::Id::new(("ss_game_search", g.0)))
                             .frame(false)
-                            .hint_text(tr("Search for a game…"))
+                            .hint_text(tr("Search for a game..."))
                             .char_limit(100)
                             .desired_width(w - 50.0)
                             .font(FontId::proportional(15.0))
@@ -396,10 +464,8 @@ impl RustCord {
         if r.inner.has_focus() {
             ui.painter().rect_stroke(r.response.rect, 8.0, Stroke::new(1.0_f32, t.text_link));
         }
-        let words = game_mentions::normalise(query);
-        if let Some(words) = &words {
-            let hits = self.compose.games.shown(words);
-            let full = p.games.len() >= MAX_GAMES;
+        if let Some(words) = cache.words.as_deref().filter(|_| ui.is_enabled() && query == &cache.raw && p.games.len() < MAX_GAMES) {
+            let mut hits = self.compose.games.matches(words).peekable();
             let mut picked = None;
             egui::Area::new(egui::Id::new(("ss_game_results", g.0)))
                 .order(Order::Tooltip)
@@ -408,15 +474,15 @@ impl RustCord {
                     Frame::none().fill(t.bg_floating).rounding(8.0).stroke(Stroke::new(1.0_f32, t.border_subtle)).shadow(POPOUT_SHADOW).inner_margin(6.0).show(ui, |ui| {
                         ui.set_width(w - 12.0);
                         ui.spacing_mut().item_spacing.y = 0.0;
-                        if hits.is_empty() {
+                        if hits.peek().is_none() {
                             ui.add_space(6.0);
-                            let asked = self.api_pending.iter().any(|tag| tag.starts_with(game_mentions::TAG));
+                            let asked = cache.due.is_some() || self.api_pending.iter().any(|tag| tag.starts_with(game_mentions::TAG));
                             let text = if asked { tr("Searching…") } else { tr("No games found") };
                             ui.label(RichText::new(text).size(14.0).color(t.text_muted));
                             ui.add_space(6.0);
                         }
-                        ScrollArea::vertical().max_height(280.0).show(ui, |ui| {
-                            for hit in hits.iter().take(25) {
+                        crate::ui::scroll::vertical().max_height(280.0).show(ui, |ui| {
+                            for hit in hits.take(25) {
                                 let chosen = p.games.contains(&hit.id);
                                 let (row, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::click());
                                 let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
@@ -424,20 +490,23 @@ impl RustCord {
                                     ui.painter().rect_filled(row, 6.0, overlay(0.16));
                                 }
                                 let ir = Rect::from_center_size(row.left_center() + vec2(20.0, 0.0), vec2(28.0, 28.0));
-                                match hit.icon_url() {
-                                    Some(u) => egui::Image::new(u).rounding(6.0).paint_at(ui, ir),
+                                let name_w = (row.width() - 90.0).max(1.0);
+                                let cached = super::super::popups::card_cache(ui, ("game_match", hit.id, &hit.icon, &hit.name, name_w.to_bits(), t.text_normal));
+                                let (image, galley) = cached.get_or_init(|| (
+                                    hit.icon_url(), ui.painter().layout(hit.name.clone(), medium(15.0), t.text_normal, name_w)
+                                ));
+                                match image {
+                                    Some(u) => egui::Image::new(u.as_str()).rounding(6.0).paint_at(ui, ir),
                                     None => {
                                         ui.painter().rect_filled(ir, 6.0, overlay(0.16));
                                         ui.painter().text(ir.center(), Align2::CENTER_CENTER, icon::GAME_CONTROLLER, icon_font(14.0), t.interactive_normal);
                                     }
                                 }
-                                let name_w = row.width() - 90.0;
-                                let galley = ui.painter().layout(hit.name.clone(), medium(15.0), t.text_normal, name_w);
-                                ui.painter().with_clip_rect(row).galley(pos2(ir.right() + 12.0, row.center().y - galley.size().y.min(20.0) / 2.0), galley, t.text_normal);
+                                ui.painter().with_clip_rect(row).galley(pos2(ir.right() + 12.0, row.center().y - galley.size().y.min(20.0) / 2.0), galley.clone(), t.text_normal);
                                 if chosen {
                                     ui.painter().text(row.right_center() - vec2(14.0, 0.0), Align2::CENTER_CENTER, icon::CHECK, icon_font(14.0), t.accent);
                                 }
-                                if resp.clicked() && (chosen || !full) {
+                                if resp.clicked() {
                                     picked = Some(hit.id);
                                 }
                             }
@@ -450,37 +519,25 @@ impl RustCord {
             }
         }
         ui.add_space(12.0);
-        if p.games.len() >= MAX_GAMES {
-            ui.label(RichText::new(trf("You can pick up to {n} games.", &[("n", &MAX_GAMES)])).size(13.0).color(t.text_muted));
-            ui.add_space(8.0);
-        }
-        let cols = (((w + GAP) / (130.0 + GAP)).floor() as usize).clamp(2, 6);
-        let tw = ((w - GAP * (cols - 1) as f32) / cols as f32).floor();
+        let cols = (((w + GAP) / (130.0 + GAP)).floor() as usize).clamp(1, 6);
+        let tw = ((w - GAP * (cols - 1) as f32) / cols as f32).floor().max(1.0);
         let mut toggled = None;
-        let chosen = p.games.clone();
-        if self.game_grid(ui, t, &chosen, true, cols, tw, &mut toggled) {
+        if self.game_grid(ui, t, &p.games, true, cols, tw, &mut toggled) {
             ui.add_space(4.0);
         }
         // "Your Members Play": what Discord saw the members play, busiest first.
-        let mut played: Vec<(u64, Id)> = self
-            .api_result(&tag_profile(g))
-            .and_then(|r| r.as_ref().ok())
-            .and_then(|v| v["game_activity"].as_object())
-            .into_iter()
-            .flatten()
-            .filter_map(|(id, a)| Some((a["activity_score"].as_u64().unwrap_or(0), Id(id.parse().ok()?))))
-            .filter(|(_, id)| !p.games.contains(id))
-            .collect();
-        played.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
-        let played: Vec<Id> = played.into_iter().map(|(_, id)| id).take(cols * 2).collect();
-        if !played.is_empty() {
+        let played = &cache.suggestions[..cache.suggestions.len().min(cols * 2)];
+        if !played.is_empty() && p.games.len() < MAX_GAMES {
             thin_rule(ui, t);
             ui.label(bold(tr("Your Members Play")).size(13.0).color(t.header_secondary));
             ui.add_space(8.0);
-            self.game_grid(ui, t, &played, false, cols, tw, &mut toggled);
+            self.game_grid(ui, t, played, false, cols, tw, &mut toggled);
         }
         if let Some(id) = toggled {
             p.toggle_game(id);
+        }
+        if p.games.len() >= MAX_GAMES {
+            query.clear();
         }
     }
 
@@ -502,11 +559,13 @@ impl RustCord {
                     }
                     let learned = self.store.games.get(id);
                     ui.painter().rect_filled(cover, 6.0, overlay(0.08));
-                    let art = app.and_then(|a| a.cover_url()).or_else(|| {
+                    let key = ("profile_game", id, app.map(|a| (&a.cover_image, &a.game_cover, &a.icon)), learned.map(|(_, h)| h));
+                    let cached = super::super::popups::card_cache(ui, key);
+                    let art = cached.get_or_init(|| app.and_then(|a| a.cover_url()).or_else(|| {
                         learned.and_then(|(_, icon)| icon.as_ref()).map(|h| format!("https://cdn.discordapp.com/app-icons/{id}/{h}.png?size=256"))
-                    });
+                    }));
                     match art {
-                        Some(u) => super::super::paint_cover(ui, cover, &u, egui::Rounding::same(6.0)),
+                        Some(u) => super::super::paint_cover(ui, cover, u, egui::Rounding::same(6.0)),
                         None => {
                             ui.painter().text(cover.center(), Align2::CENTER_CENTER, icon::GAME_CONTROLLER, icon_font(28.0), t.interactive_normal);
                         }
@@ -522,10 +581,13 @@ impl RustCord {
                         ui.painter().text(cover.center(), Align2::CENTER_CENTER, icon::ADD, icon_font(22.0), Color32::WHITE);
                     }
                     let name = app.map(|a| a.name.as_str()).or(learned.map(|(n, _)| n.as_str())).unwrap_or_default();
-                    let mut job = LayoutJob::simple_singleline(name.to_string(), medium(13.0), t.text_normal);
-                    job.wrap = egui::text::TextWrapping::truncate_at_width(tw);
-                    let galley = ui.painter().layout_job(job);
-                    ui.painter().galley(pos2(cover.left(), cover.bottom() + 6.0), galley, t.text_normal);
+                    let cached = super::super::popups::card_cache(ui, ("game_title", name, tw.to_bits(), t.text_normal));
+                    let galley = cached.get_or_init(|| {
+                        let mut job = LayoutJob::simple_singleline(name.to_owned(), medium(13.0), t.text_normal);
+                        job.wrap = egui::text::TextWrapping::truncate_at_width(tw);
+                        ui.painter().layout_job(job)
+                    });
+                    ui.painter().galley(pos2(cover.left(), cover.bottom() + 6.0), galley.clone(), t.text_normal);
                     let resp = if name.is_empty() { resp } else { resp.on_hover_text(name) };
                     if resp.clicked() {
                         *toggled = Some(*id);
@@ -538,32 +600,19 @@ impl RustCord {
     }
 
     /// The card as it will look with the changes made here.
-    fn ss_profile_card(&self, ui: &mut Ui, t: &Theme, st: &Ss, g: Id, gs: &crate::store::GuildState) {
-        let saved = self.api_result(&tag_profile(g)).and_then(|r| r.as_ref().ok()).and_then(|v| GuildProfile::deserialize(v).ok());
-        let mut p = saved.unwrap_or_else(|| GuildProfile { id: g, ..Default::default() });
-        p.id = g;
-        if let Some(e) = &st.guild {
-            p.name = e.cur.name.clone();
-        }
-        if let Some(e) = &st.profile {
-            let d = &e.cur;
-            p.description = d.description.trim().to_string();
-            p.brand_color_primary = d.brand.map(|c| format!("#{c:06x}"));
-            p.traits = d
-                .kept_traits()
-                .into_iter()
-                .map(|t| discord::model::GuildTrait { emoji_id: t.emoji_id, emoji_name: t.emoji.clone(), emoji_animated: t.animated, label: t.label.trim().to_string() })
-                .collect();
-            p.game_application_ids = d.games.clone();
-        }
+    fn ss_profile_card(&self, ui: &mut Ui, t: &Theme, st: &mut Ss, g: Id, gs: &crate::store::GuildState) {
+        let (Some(guild), Some(profile)) = (&st.guild, &st.profile) else { return };
+        st.profile_ui.update(g, &guild.cur.name, &profile.cur);
+        let p = &st.profile_ui.card;
+        let cached = super::super::popups::card_cache(ui, ("preview_icon", g, &gs.guild.icon));
         let icon = match &st.icon {
-            IconEdit::New { uri, preview, .. } => Some(egui::ImageSource::Bytes { uri: uri.clone().into(), bytes: egui::load::Bytes::Shared(preview.clone()) }),
+            IconEdit::New { .. } => Some(egui::ImageSource::from(ICON_PREVIEW)),
             IconEdit::Remove => None,
-            IconEdit::Keep => gs.guild.icon_url(128).map(egui::ImageSource::from),
+            IconEdit::Keep => cached.get_or_init(|| gs.guild.icon_url(128)).as_deref().map(egui::ImageSource::from),
         };
         Frame::none().fill(t.bg_floating).rounding(12.0).stroke(Stroke::new(1.0_f32, t.border_subtle)).show(ui, |ui| {
             ui.set_width(CARD_W);
-            self.guild_card(ui, t, &p, CARD_W, icon, MAX_TRAITS, |_| {});
+            self.guild_card(ui, t, p, CARD_W, icon, MAX_TRAITS, |_| {});
         });
     }
 }
@@ -589,7 +638,7 @@ mod tests {
         let d = ProfileDraft::from_value(&profile());
         assert_eq!(d.description, "Hello");
         assert_eq!(d.brand, Some(0xc8c3b3));
-        assert_eq!(d.traits.iter().map(|t| t.label.as_str()).collect::<Vec<_>>(), ["amicizie", "linux"]);
+        assert_eq!(d.traits.iter().take(2).map(|t| t.label.as_str()).collect::<Vec<_>>(), ["amicizie", "linux"]);
         assert_eq!(d.games, [Id(356942674672091136)]);
     }
 
@@ -611,21 +660,118 @@ mod tests {
     fn traits_go_in_order_without_empty_ones() {
         let orig = ProfileDraft::from_value(&profile());
         let mut d = orig.clone();
-        d.traits.remove(0);
-        d.traits.push(TraitDraft { label: "  ".into(), ..Default::default() });
+        d.traits[0] = TraitDraft::default();
         set_trait_emoji(&mut d, 2, "🎮".into());
         d.traits[2].label = "gaming".into();
         let b = d.body(&orig);
         assert_eq!(
             b["traits"],
             json!([
-                { "emoji_id": null, "emoji_name": "🐧", "emoji_animated": false, "label": "linux", "position": 0 },
-                { "emoji_id": null, "emoji_name": "🎮", "emoji_animated": false, "label": "gaming", "position": 1 }
+                { "emoji_name": "🐧", "emoji_animated": false, "label": "linux", "position": 1 },
+                { "emoji_name": "🎮", "emoji_animated": false, "label": "gaming", "position": 2 }
             ])
         );
         // An emptied description is cleared.
         d.description = " ".into();
-        assert_eq!(d.body(&orig)["description"], Value::Null);
+        assert_eq!(d.body(&orig)["description"], "");
+    }
+
+    #[test]
+    fn emoji_requires_a_label_and_plain_text_omits_emoji_fields() {
+        let mut draft = ProfileDraft::default();
+        set_trait_emoji(&mut draft, 4, "🎲".into());
+        draft.traits[4].label = "  ".into();
+        assert!(draft.validate().is_err());
+        draft.traits[4] = TraitDraft { label: "Chess".into(), ..Default::default() };
+        assert!(draft.validate().is_ok());
+        assert_eq!(draft.body(&ProfileDraft::default())["traits"], json!([{"position":4,"label":"Chess"}]));
+    }
+
+    #[test]
+    fn malformed_and_oversized_profile_fields_are_bounded() {
+        let draft = ProfileDraft::from_value(&json!({
+            "description": "🎮".repeat(350),
+            "traits": [{"position":9999,"label":"ignored"}, {"position":2,"label":"a".repeat(50)}],
+            "game_application_ids": vec!["123"; 100],
+        }));
+        assert_eq!(draft.traits[2].label.len(), TRAIT_MAX);
+        assert_eq!(draft.description.chars().count(), DESCRIPTION_MAX);
+        assert_eq!(draft.games.len(), MAX_GAMES);
+    }
+
+    #[test]
+    fn preview_tracks_draft_and_reuses_unchanged_game_data() {
+        let mut state = Ss::new(Target::Server(Id(1)), Page::Overview);
+        let mut value = profile();
+        value["game_activity"] = json!({"2":{"activity_score":0.3},"3":{"activity_score":0.7}});
+        state.load_profile(&value);
+        let mut draft = ProfileDraft::from_value(&value);
+        let cache = &mut state.profile_ui;
+        cache.update(Id(1), "Test", &draft);
+        assert_eq!(cache.suggestions, [Id(3), Id(2)]);
+        let label = cache.card.traits[0].label.as_ptr();
+        cache.update(Id(1), "Renamed", &draft);
+        assert_eq!(cache.card.name, "Renamed");
+        assert_eq!(cache.card.traits[0].label.as_ptr(), label);
+        draft.toggle_game(Id(3));
+        cache.update(Id(1), "Renamed", &draft);
+        assert_eq!(cache.suggestions, [Id(2)]);
+        assert_eq!(cache.card.game_application_ids, draft.games);
+    }
+
+    #[test]
+    fn game_search_waits_for_a_pause_and_cancels_on_clear() {
+        let mut ui = ProfileUi::default();
+        let now = std::time::Instant::now();
+        let later = now + game_mentions::PAUSE / 2;
+        ui.changed("a", now);
+        ui.changed("ab", later);
+        ui.changed("ab", later + game_mentions::PAUSE);
+        assert_eq!(ui.due, Some(later + game_mentions::PAUSE));
+        ui.changed("", later);
+        assert!(ui.due.is_none());
+        assert!(ui.words.is_none());
+        let ctx = egui::Context::default();
+        let mut games = game_mentions::GameSearch::default();
+        assert_eq!(ui.search("test", &ctx, &mut games), None);
+        ui.due = Some(now);
+        assert_eq!(ui.search("test", &ctx, &mut games).as_deref(), Some("test"));
+        assert_eq!(ui.search("test", &ctx, &mut games), None);
+        ui.cancel_search();
+        assert_eq!(ui.search("test", &ctx, &mut games), None);
+        ui.due = Some(now);
+        assert_eq!(ui.search("test", &ctx, &mut games), None);
+    }
+
+    #[test]
+    fn choosing_default_clears_colour_and_an_existing_custom_banner() {
+        let mut original = ProfileDraft::from_value(&profile());
+        original.custom_banner = Some("abc".into());
+        let mut draft = original.clone();
+        draft.brand = None;
+        draft.custom_banner = None;
+        assert_eq!(Value::Object(draft.body(&original)), json!({"brand_color_primary":null,"custom_banner":null}));
+    }
+
+    #[test]
+    fn saves_keep_the_profile_dirty_until_its_own_response() {
+        let mut state = Ss::new(Target::Server(Id(1)), Page::Overview);
+        state.load_profile(&profile());
+        if let Some(edit) = state.profile.as_mut() {
+            edit.cur.description = "Changed".into();
+        }
+        state.pending.push(("guild".into(), Pending::SaveGuild(Some(json!({"description":"Changed"})))));
+        assert!(state.saving());
+        assert!(!state.can_leave(1.0));
+        state.pending.clear();
+        assert!(state.dirty());
+        state.pending.push(("profile".into(), Pending::SaveProfile));
+        assert!(state.saving());
+        state.pending.clear();
+        assert!(state.dirty());
+        state.load_profile(&json!({"description":"Changed"}));
+        assert!(!state.dirty());
+        assert!(state.can_leave(2.0));
     }
 
     #[test]

@@ -1815,13 +1815,13 @@ fn media_stand_in(ctx: &egui::Context, rect: Rect, rounding: f32, placeholder: O
 /// Paint an image filling `rect`, cropped to keep its proportions (CSS
 /// `object-fit: cover`, how Discord shows banners).
 pub fn paint_cover(ui: &Ui, rect: Rect, uri: &str, rounding: egui::Rounding) {
-    let img = egui::Image::new(uri.to_string());
+    let img = egui::Image::new(uri);
     if let Ok(egui::load::TexturePoll::Ready { texture }) = img.load_for_size(ui.ctx(), rect.size()) {
         let (tw, th) = (texture.size.x.max(1.0), texture.size.y.max(1.0));
         let scale = (rect.width() / tw).max(rect.height() / th);
         let (vw, vh) = ((rect.width() / scale / tw).min(1.0), (rect.height() / scale / th).min(1.0));
         let uv = Rect::from_min_max(pos2((1.0 - vw) / 2.0, (1.0 - vh) / 2.0), pos2((1.0 + vw) / 2.0, (1.0 + vh) / 2.0));
-        egui::Image::new(uri.to_string()).uv(uv).rounding(rounding).paint_at(ui, rect);
+        img.uv(uv).rounding(rounding).paint_at(ui, rect);
     }
 }
 
