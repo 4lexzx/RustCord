@@ -6123,10 +6123,9 @@ impl eframe::App for RustCord {
                 // On Linux RustCord starts the browser itself, so that it gets
                 // the desktop's environment rather than the X11 one RustCord's
                 // window runs with (see `linux::prefer_x11`).
+                let opened = dry_run || (!middle && self.open_app_link(&u.url));
                 #[cfg(target_os = "linux")]
-                let opened = dry_run || crate::linux::open_url(&u.url);
-                #[cfg(not(target_os = "linux"))]
-                let opened = dry_run;
+                let opened = opened || crate::linux::open_url(&u.url);
                 if !opened {
                     ctx.output_mut(|o| o.open_url = Some(u));
                 }
