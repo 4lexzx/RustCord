@@ -2460,7 +2460,7 @@ async fn account_request(http: &Http, method: reqwest::Method, path: &str, body:
 
 #[cfg(test)]
 mod tests {
-    use super::not_a_theme;
+    use super::{new_ack_session, not_a_theme, AckQueue};
     use reqwest::StatusCode;
 
     /// The start of what GitHub Pages answers for a mistyped link.
