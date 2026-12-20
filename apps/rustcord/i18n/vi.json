@@ -4023,6 +4023,7 @@
   "Voice Settings": "Cài Đặt Giọng Nói",
   "Voice and Video": "Thoại và Video",
   "Voice and video calls are end-to-end encrypted (DAVE).": "Cuộc gọi thoại và video được mã hóa đầu cuối (DAVE).",
+  "Voice audio path lost after a network change": "Mất kết nối thoại sau khi thay đổi mạng",
   "Voice channel": "Kênh thoại",
   "Voice channels aren't supported in RustCord yet.": "Kênh thoại chưa được hỗ trợ trong RustCord.",
   "Voice chimes": "Âm báo thoại",

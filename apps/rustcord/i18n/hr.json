@@ -4006,6 +4006,7 @@
   "Voice Settings": "Glasovne postavke",
   "Voice and Video": "Glas i video",
   "Voice and video calls are end-to-end encrypted (DAVE).": "Glasovni i videopozivi su šifrirani od kraja do kraja (DAVE).",
+  "Voice audio path lost after a network change": "Glasovna veza prekinuta je nakon promjene mreže",
   "Voice channel": "Glasovni kanal",
   "Voice channels aren't supported in RustCord yet.": "Glasovni kanali još nisu podržani u RustCordu.",
   "Voice chimes": "Glasovni zvukovi",

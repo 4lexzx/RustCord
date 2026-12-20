@@ -4002,6 +4002,7 @@
   "Voice Settings": "Spracheinstellungen",
   "Voice and Video": "Sprache und Video",
   "Voice and video calls are end-to-end encrypted (DAVE).": "Sprach- und Videoanrufe sind Ende-zu-Ende-verschlüsselt (DAVE).",
+  "Voice audio path lost after a network change": "Sprachverbindung nach einem Netzwerkwechsel verloren",
   "Voice channel": "Sprachkanal",
   "Voice channels aren't supported in RustCord yet.": "Sprachkanäle werden in RustCord noch nicht unterstützt.",
   "Voice chimes": "Sprachsignale",

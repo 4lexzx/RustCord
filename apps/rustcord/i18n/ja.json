@@ -4034,6 +4034,7 @@
   "Voice Settings": "音声設定",
   "Voice and Video": "音声・ビデオ",
   "Voice and video calls are end-to-end encrypted (DAVE).": "音声通話とビデオ通話はエンドツーエンドで暗号化されています（DAVE）。",
+  "Voice audio path lost after a network change": "ネットワークの変更後に音声接続が切れました",
   "Voice channel": "ボイスチャンネル",
   "Voice channels aren't supported in RustCord yet.": "ボイスチャンネルは、RustCordではまだサポートされていません。",
   "Voice chimes": "ボイスの通知音",

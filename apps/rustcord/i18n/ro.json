@@ -3999,6 +3999,7 @@
   "Voice Settings": "Setări voce",
   "Voice and Video": "Voce și video",
   "Voice and video calls are end-to-end encrypted (DAVE).": "Apelurile vocale și video sunt criptate end-to-end (DAVE).",
+  "Voice audio path lost after a network change": "Conexiunea vocală s-a întrerupt după schimbarea rețelei",
   "Voice channel": "Canal de voce",
   "Voice channels aren't supported in RustCord yet.": "Canalele de voce nu sunt încă acceptate în RustCord.",
   "Voice chimes": "Sunete de voce",

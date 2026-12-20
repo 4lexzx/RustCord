@@ -3868,6 +3868,7 @@
   "Voice Settings": "Pengaturan Suara",
   "Voice and Video": "Suara dan Video",
   "Voice and video calls are end-to-end encrypted (DAVE).": "Panggilan suara dan video terenkripsi ujung ke ujung (DAVE).",
+  "Voice audio path lost after a network change": "Koneksi suara terputus setelah perubahan jaringan",
   "Voice channel": "Saluran suara",
   "Voice channels aren't supported in RustCord yet.": "Saluran suara belum didukung di RustCord.",
   "Voice chimes": "Bunyi lonceng suara",

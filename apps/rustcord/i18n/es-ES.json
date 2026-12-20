@@ -4020,6 +4020,7 @@
   "Voice Settings": "Ajustes de voz",
   "Voice and Video": "Voz y vídeo",
   "Voice and video calls are end-to-end encrypted (DAVE).": "Las llamadas de voz y vídeo están cifradas de extremo a extremo (DAVE).",
+  "Voice audio path lost after a network change": "Se ha perdido la conexión de voz tras un cambio de red",
   "Voice channel": "Canal de voz",
   "Voice channels aren't supported in RustCord yet.": "Los canales de voz aún no son compatibles con RustCord.",
   "Voice chimes": "Avisos de voz",

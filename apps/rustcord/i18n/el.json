@@ -4021,6 +4021,7 @@
   "Voice Settings": "Ρυθμίσεις φωνής",
   "Voice and Video": "Φωνή και Βίντεο",
   "Voice and video calls are end-to-end encrypted (DAVE).": "Οι κλήσεις φωνής και βίντεο είναι κρυπτογραφημένες από άκρο σε άκρο (DAVE).",
+  "Voice audio path lost after a network change": "Η φωνητική σύνδεση χάθηκε μετά από αλλαγή δικτύου",
   "Voice channel": "Κανάλι ομιλίας",
   "Voice channels aren't supported in RustCord yet.": "Τα κανάλια ομιλίας δεν υποστηρίζονται ακόμη στο RustCord.",
   "Voice chimes": "Ήχοι φωνής",

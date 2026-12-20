@@ -4031,6 +4031,7 @@
   "Voice Settings": "语音设置",
   "Voice and Video": "语音和视频",
   "Voice and video calls are end-to-end encrypted (DAVE).": "语音和视频通话已进行端到端加密（DAVE）。",
+  "Voice audio path lost after a network change": "网络变更后语音连接已断开",
   "Voice channel": "语音频道",
   "Voice channels aren't supported in RustCord yet.": "RustCord 暂不支持语音频道。",
   "Voice chimes": "语音提示音",

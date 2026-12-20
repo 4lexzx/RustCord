@@ -4026,6 +4026,7 @@
   "Voice Settings": "Ääniasetukset",
   "Voice and Video": "Ääni ja video",
   "Voice and video calls are end-to-end encrypted (DAVE).": "Ääni- ja videopuhelut ovat päästä päähän salattuja (DAVE).",
+  "Voice audio path lost after a network change": "Puheyhteys katkesi verkon vaihtumisen jälkeen",
   "Voice channel": "Puhekanava",
   "Voice channels aren't supported in RustCord yet.": "RustCord ei vielä tue puhekanavia.",
   "Voice chimes": "Puheluäänet",

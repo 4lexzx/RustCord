@@ -4022,6 +4022,7 @@
   "Voice Settings": "Nastavení hlasu",
   "Voice and Video": "Hlas a video",
   "Voice and video calls are end-to-end encrypted (DAVE).": "Hlasové a video hovory jsou koncově šifrované (DAVE).",
+  "Voice audio path lost after a network change": "Po změně sítě došlo ke ztrátě hlasového spojení",
   "Voice channel": "Hlasový kanál",
   "Voice channels aren't supported in RustCord yet.": "Hlasové kanály zatím RustCord nepodporuje.",
   "Voice chimes": "Hlasové zvuky",

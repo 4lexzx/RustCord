@@ -4006,6 +4006,7 @@
   "Voice Settings": "Taleinnstillinger",
   "Voice and Video": "Tale og video",
   "Voice and video calls are end-to-end encrypted (DAVE).": "Tale- og videosamtaler er ende-til-ende-krypterte (DAVE).",
+  "Voice audio path lost after a network change": "Taletilkoblingen ble brutt etter en nettverksendring",
   "Voice channel": "Talekanal",
   "Voice channels aren't supported in RustCord yet.": "Talekanaler støttes ikke i RustCord ennå.",
   "Voice chimes": "Talelyder",
