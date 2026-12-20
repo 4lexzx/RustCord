@@ -12,6 +12,7 @@
   " added permission overrides for ": " 新增了權限覆寫： ",
   " and ": " 和 ",
   " and 1 other": " 和另外 1 人",
+  " and {count} others are typing…": {"plural": "count", "one": " 和其他 {count} 人正在輸入…", "other": " 和其他 {count} 人正在輸入…"},
   " and {n} others": " 和另外 {n} 人",
   " are typing…": " 正在輸入…",
   " asked to turn on server subscriptions": " 要求開啟伺服器訂閱",

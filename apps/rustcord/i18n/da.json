@@ -12,6 +12,7 @@
   " added permission overrides for ": " tilføjede tilladelsesoverskrivninger for ",
   " and ": " og ",
   " and 1 other": " og 1 anden",
+  " and {count} others are typing…": {"plural": "count", "one": " og {count} anden skriver…", "other": " og {count} andre skriver…"},
   " and {n} others": " og {n} andre",
   " are typing…": " skriver…",
   " asked to turn on server subscriptions": " bad om at slå serverabonnementer til",

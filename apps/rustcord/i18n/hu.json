@@ -12,6 +12,7 @@
   " added permission overrides for ": " jogosultság-felülbírálásokat adott hozzá ehhez: ",
   " and ": " és ",
   " and 1 other": " és még 1 másik",
+  " and {count} others are typing…": {"plural": "count", "one": " és még {count} személy éppen ír…", "other": " és még {count} személy éppen ír…"},
   " and {n} others": " és még {n} másik",
   " are typing…": " gépelnek…",
   " asked to turn on server subscriptions": " kérte a szerver-előfizetések bekapcsolását",

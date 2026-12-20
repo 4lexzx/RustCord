@@ -12,6 +12,7 @@
   " added permission overrides for ": " đã thêm quyền ghi đè cho ",
   " and ": " và ",
   " and 1 other": " và 1 người khác",
+  " and {count} others are typing…": {"plural": "count", "one": " và {count} người khác đang nhập…", "other": " và {count} người khác đang nhập…"},
   " and {n} others": " và {n} người khác",
   " are typing…": " đang nhập…",
   " asked to turn on server subscriptions": " đã yêu cầu bật đăng ký máy chủ",

@@ -1,4 +1,5 @@
 {
+  " and {count} others are typing…": {"plural": "count", "one": " and {count} other are typing…", "other": " and {count} others are typing…"},
   "+{count} options": {"plural": "count", "one": "+{count} option", "other": "+{count} options"},
   "A server you joined, {guildName}, broke Discord's rules for [{classification_type}]": "A server you joined, {guildName}, broke Discord’s rules for [{classification_type}]",
   "Active violations — {count}": "Active violations – {count}",

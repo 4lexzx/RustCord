@@ -1,4 +1,5 @@
 {
+  " and {count} others are typing…": {"plural": "count", "one": " and {count} other are typing…", "other": " and {count} others are typing…"},
   "+{count} options": {"plural": "count", "one": "+{count} option", "other": "+{count} options"},
   "Accept the request to send a message, view attachments and use links.": "Accept the request to send a message, view attachments, and use links.",
   "Access your username, avatar and banner": "Access your username, avatar, and banner",

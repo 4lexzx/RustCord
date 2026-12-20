@@ -12,6 +12,7 @@
   " added permission overrides for ": " के लिए परमिशन ओवरराइड जोड़े ",
   " and ": " और ",
   " and 1 other": " और 1 अन्य",
+  " and {count} others are typing…": {"plural": "count", "one": " और {count} अन्य लिख रहे हैं…", "other": " और {count} अन्य लिख रहे हैं…"},
   " and {n} others": " और {n} अन्य",
   " are typing…": " टाइप कर रहे हैं…",
   " asked to turn on server subscriptions": " ने सर्वर सब्सक्रिप्शन चालू करने को कहा",
