@@ -4036,6 +4036,7 @@
   "Voice Settings": "वॉयस सेटिंग",
   "Voice and Video": "वॉयस और वीडियो",
   "Voice and video calls are end-to-end encrypted (DAVE).": "वॉयस और वीडियो कॉल एंड-टू-एंड एन्क्रिप्टेड हैं (DAVE)।",
+  "Voice audio path lost after a network change": "नेटवर्क बदलने के बाद वॉइस कनेक्शन टूट गया",
   "Voice channel": "वॉयस चैनल",
   "Voice channels aren't supported in RustCord yet.": "वॉयस चैनल RustCord में अभी सपोर्ट नहीं हैं.",
   "Voice chimes": "वॉयस चाइम",

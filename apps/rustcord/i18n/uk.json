@@ -4037,6 +4037,7 @@
   "Voice Settings": "Налаштування голосу",
   "Voice and Video": "Голос і відео",
   "Voice and video calls are end-to-end encrypted (DAVE).": "Голосові та відеодзвінки захищено наскрізним шифруванням (DAVE).",
+  "Voice audio path lost after a network change": "Голосове з’єднання втрачено після зміни мережі",
   "Voice channel": "Голосовий канал",
   "Voice channels aren't supported in RustCord yet.": "Голосові канали поки не підтримуються в RustCord.",
   "Voice chimes": "Голосові сигнали",

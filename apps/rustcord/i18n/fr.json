@@ -4013,6 +4013,7 @@
   "Voice Settings": "Paramètres vocaux",
   "Voice and Video": "Voix et vidéo",
   "Voice and video calls are end-to-end encrypted (DAVE).": "Les appels vocaux et vidéo sont chiffrés de bout en bout (DAVE).",
+  "Voice audio path lost after a network change": "Connexion vocale perdue après un changement de réseau",
   "Voice channel": "Salon vocal",
   "Voice channels aren't supported in RustCord yet.": "Les salons vocaux ne sont pas encore pris en charge dans RustCord.",
   "Voice chimes": "Signaux vocaux",

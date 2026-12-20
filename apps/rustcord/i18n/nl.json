@@ -3986,6 +3986,7 @@
   "Voice Settings": "Spraakinstellingen",
   "Voice and Video": "Spraak en video",
   "Voice and video calls are end-to-end encrypted (DAVE).": "Spraak- en videogesprekken zijn end-to-end versleuteld (DAVE).",
+  "Voice audio path lost after a network change": "Spraakverbinding verbroken na een netwerkwijziging",
   "Voice channel": "Spraakkanaal",
   "Voice channels aren't supported in RustCord yet.": "Spraakkanalen worden nog niet ondersteund in RustCord.",
   "Voice chimes": "Spraaktonen",
