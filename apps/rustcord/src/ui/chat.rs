@@ -6206,9 +6206,14 @@ impl RustCord {
         // VoiceMessages: while its button is held, the keyboard leaves the draft alone.
         let recording = self.voice_message_frame(ui, ch);
         let focused = focused && !recording;
-        let composing = self.compose.ime_channel.take() == Some(ch);
-        if focused && ui.input_mut(|i| i.focused && filter_ime_enter(&mut i.events, composing)) {
+        // An input method's Enter picks its word; it doesn't send (#383).
+        // (Only this composer's state changes: a thread's is drawn beside it.)
+        let was_composing = self.compose.ime_channel == Some(ch);
+        let composing = focused && ui.input_mut(|i| i.focused && filter_ime_enter(&mut i.events, was_composing));
+        if composing {
             self.compose.ime_channel = Some(ch);
+        } else if was_composing {
+            self.compose.ime_channel = None;
         }
         // While the command list is up, arrows move in it and Enter/Tab pick.
         let listing = {
@@ -7689,6 +7694,9 @@ fn over_limit(text: &str, premium_type: Option<u8>) -> Option<(usize, usize)> {
     (len > limit).then_some((len, limit))
 }
 
+/// Drop this frame's Enter presses while an input method composes a word, or
+/// commits one (the Enter that confirms it). `composing`: it was composing
+/// at the end of the last frame; returns whether it still is.
 fn filter_ime_enter(events: &mut Vec<egui::Event>, mut composing: bool) -> bool {
     use egui::{Event, ImeEvent};
     let mut confirming = composing;
