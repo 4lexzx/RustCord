@@ -4392,11 +4392,6 @@ impl RustCord {
     }
 
     /// The author's roles here: as they are now, else as the message has them.
-    fn author_roles(&self, m: &Message) -> Vec<Id> {
-        self.author_role_ids(m).to_vec()
-    }
-
-    /// [`Self::author_roles`], borrowed (for what runs every frame).
     fn author_role_ids<'a>(&'a self, m: &'a Message) -> &'a [Id] {
         match self.live_member(m) {
             Some(info) => &info.roles,
@@ -4511,7 +4506,7 @@ impl RustCord {
         if super::ROLE_COLORS.load(std::sync::atomic::Ordering::Relaxed) != 1 {
             return;
         }
-        if let Some(c) = self.store.role_color(self.guild_of(m), &self.author_roles(m)) {
+        if let Some(c) = self.store.role_color(self.guild_of(m), self.author_role_ids(m)) {
             let (r, _) = ui.allocate_exact_size(vec2(10.0, 10.0), Sense::hover());
             ui.painter().circle_filled(r.center(), 5.0, Color32::from_rgb((c >> 16) as u8, (c >> 8) as u8, c as u8));
         }
@@ -4529,7 +4524,7 @@ impl RustCord {
         if super::ROLE_COLORS.load(std::sync::atomic::Ordering::Relaxed) != 0 {
             return None;
         }
-        self.store.role_color(self.guild_of(m), &self.author_roles(m)).map(|c| Color32::from_rgb((c >> 16) as u8, (c >> 8) as u8, c as u8))
+        self.store.role_color(self.guild_of(m), self.author_role_ids(m)).map(|c| Color32::from_rgb((c >> 16) as u8, (c >> 8) as u8, c as u8))
     }
 
     /// The author's gradient or holographic role colours, when their colour
@@ -4861,7 +4856,7 @@ impl RustCord {
                                 actions.push(UiAction::OpenTag { guild, pos });
                             }
                         }
-                        if let Some(url) = self.store.role_icon(self.guild_of(m), &self.author_roles(m)) {
+                        if let Some(url) = self.store.role_icon(self.guild_of(m), self.author_role_ids(m)) {
                             ui.add(egui::Image::new(url).fit_to_exact_size(vec2(20.0, 20.0)));
                         }
                         super::bot_badge(ui, t, &m.author);
