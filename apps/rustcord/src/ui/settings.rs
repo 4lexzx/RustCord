@@ -3163,7 +3163,6 @@ impl RustCord {
 
     fn plugins_tab(&mut self, ui: &mut Ui, t: &Theme) {
         heading(ui, t, "Rencord Plugins");
-        external_plugins(ui, &mut self.rencord.external);
         ui.label(
             RichText::new(crate::i18n::tr("RustCord's built-in mod system. Plugins tagged \"Vencord port\" work like the Vencord plugin with the same name."))
                 .color(t.text_muted),
@@ -3262,6 +3261,7 @@ impl RustCord {
         for (i, key, value) in changes {
             self.rencord.set_setting(i, key, value);
         }
+        external_plugins(ui, t, &mut self.rencord.external);
     }
 
     fn themes_tab(&mut self, ui: &mut Ui, t: &Theme) {
@@ -4300,40 +4300,46 @@ fn plan_name(plan: &str) -> &'static str {
     }
 }
 
-fn external_plugins(ui: &mut Ui, plugins: &mut rencord::wasm::External) {
+/// Under the built-in plugins: WebAssembly plugins from the `plugins` folder,
+/// each off until enabled and confirmed in this session.
+fn external_plugins(ui: &mut Ui, t: &Theme, plugins: &mut rencord::wasm::External) {
     use crate::i18n::tr;
-    ui.horizontal_wrapped(|ui| {
-        ui.strong(tr("External plugins"));
-        if ui.button(tr("Reload")).clicked() || !plugins.scanned {
-            if let Some(dir) = crate::paths::config_dir() {
-                plugins.reload(&dir.join("plugins"));
-            }
-        }
+    let mut scan = !plugins.scanned;
+    ui.add_space(16.0);
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(tr("External plugins")).size(16.0).strong().color(t.header_primary));
+        scan |= Button::secondary("Reload").size(Size::Sm).show(ui, t).clicked();
     });
+    if scan {
+        if let Some(dir) = crate::paths::config_dir() {
+            plugins.reload(&dir.join("plugins"));
+        }
+    }
+    ui.add_space(8.0);
     for index in 0..plugins.entries().len() {
         let entry = &plugins.entries()[index];
         let mut enable = false;
         let mut disable = false;
         ui.push_id(&entry.id, |ui| {
             ui.horizontal_wrapped(|ui| {
-                ui.label(&entry.id);
+                ui.label(RichText::new(&entry.id).color(t.text_normal));
                 if entry.enabled() {
-                    disable = ui.button(tr("Disable")).clicked();
+                    disable = Button::secondary("Disable").size(Size::Sm).show(ui, t).clicked();
                 } else if !entry.pending {
-                    enable = ui.button(tr("Enable")).clicked();
+                    enable = Button::secondary("Enable").size(Size::Sm).show(ui, t).clicked();
                 }
                 if entry.failed {
-                    ui.label(tr("Plugin disabled after an error."));
+                    ui.label(RichText::new(tr("Plugin disabled after an error.")).color(t.danger));
                 }
             });
             if let Some(hash) = &entry.hash {
-                ui.add(egui::Label::new(hash.as_str()).wrap().selectable(true));
+                ui.add(egui::Label::new(RichText::new(hash.as_str()).monospace().size(12.0).color(t.text_muted)).wrap().selectable(true));
             }
             if entry.pending {
-                ui.label(tr("This plugin can read and change messages you send or edit, including private messages. Only enable plugins you trust."));
+                ui.label(RichText::new(tr("This plugin can read and change messages you send or edit, including private messages. Only enable plugins you trust.")).color(t.danger));
                 ui.horizontal_wrapped(|ui| {
-                    disable = ui.button(tr("Cancel")).clicked();
-                    enable = ui.button(tr("Confirm")).clicked();
+                    disable = Button::secondary("Cancel").size(Size::Sm).show(ui, t).clicked();
+                    enable = Button::critical("Confirm").size(Size::Sm).show(ui, t).clicked();
                 });
             }
         });
@@ -4342,6 +4348,6 @@ fn external_plugins(ui: &mut Ui, plugins: &mut rencord::wasm::External) {
         } else if enable {
             plugins.enable(index);
         }
+        ui.add_space(8.0);
     }
-    ui.add_space(12.0);
 }
