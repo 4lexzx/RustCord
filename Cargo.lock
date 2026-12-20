@@ -6210,6 +6210,8 @@ dependencies = [
  "ttf-parser",
  "url",
  "voice",
+ "wayland-client",
+ "wayland-protocols",
  "webview2-com",
  "whatlang",
  "windows 0.58.0",
@@ -6217,6 +6219,7 @@ dependencies = [
  "windows-sys 0.59.0",
  "winit",
  "wry",
+ "x11rb",
  "zbus 5.19.0",
  "zstd",
 ]

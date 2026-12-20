@@ -102,6 +102,10 @@ ksni = { version = "0.3", features = ["blocking"] }
 # (org.freedesktop.Notifications) on the network thread's runtime, through the
 # zbus ksni already brings.
 zbus = { version = "=5.19.0", default-features = false, features = ["tokio", "blocking-api"] }
+# Session input outside RustCord, including native Wayland apps under XWayland.
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
+x11rb = { version = "0.13", features = ["screensaver"] }
 # Spell checking (src/spellcheck.rs) against the system's Hunspell dictionaries.
 spellbook = "0.4"
 # The embedded web pages are WebKitGTK views there: GTK is started and pumped
