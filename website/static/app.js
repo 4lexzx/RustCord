@@ -198,7 +198,15 @@
       tab.tabIndex = selected ? 0 : -1;
     }
     const query = channel === "beta" ? "?channel=beta" : "";
-    for (const card of page.querySelectorAll("[data-asset]")) card.href = `/download/${card.dataset.asset}${query}`;
+    // Straight to the file on GitHub when the page knows it, so a download never waits on
+    // a Function; /download/<os> otherwise.
+    const known = data && (data[channel] || data.stable);
+    for (const card of page.querySelectorAll("[data-asset]")) {
+      const name = known && known.files && known.files[card.dataset.asset];
+      card.href = typeof name === "string" && /^v[\d.]+(-beta\.\d+)?$/.test(known.tag)
+        ? `https://github.com/VRonGitHub/RustCord/releases/download/${known.tag}/${name}`
+        : `/download/${card.dataset.asset}${query}`;
+    }
     // The language menu keeps the channel.
     for (const other of document.querySelectorAll(".lang-menu a")) {
       const url = new URL(other.href);

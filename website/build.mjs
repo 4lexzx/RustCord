@@ -18,7 +18,7 @@ import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { RELEASES_URL, REPO_URL, releases, stars } from "./lib/github.js";
+import { RELEASES_URL, REPO_URL, assetUrl, releases, stars } from "./lib/github.js";
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
 const SRC = join(ROOT, "src");
@@ -205,6 +205,26 @@ function securityTxt() {
   ].join("\n");
 }
 
+// /download/<os> is a Pages Function. When the account is past its daily Functions limit,
+// Cloudflare serves static files in its place, so each one also exists as a page that
+// sends the visitor to that file of the newest full release at build time.
+function downloadFallback(os, release) {
+  const url = assetUrl(os, release);
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="robots" content="noindex">
+<meta http-equiv="refresh" content="0; url=${url}">
+<title>Downloading RustCord ${release.version}</title>
+</head>
+<body>
+<p>Downloading RustCord ${release.version}. If nothing happens, <a href="${url}">download it here</a>, or see <a href="${RELEASES_URL}">every release</a>.</p>
+</body>
+</html>
+`;
+}
+
 function sitemap() {
   const urls = [];
   for (const page of PAGES) {
@@ -250,6 +270,10 @@ async function main() {
   writeFileSync(join(DIST, ".well-known", "security.txt"), securityTxt());
   writeFileSync(join(DIST, "sitemap.xml"), sitemap());
   writeFileSync(join(DIST, "build.json"), `${JSON.stringify(data, null, 2)}\n`);
+  mkdirSync(join(DIST, "download"), { recursive: true });
+  for (const os of ["windows", "macos", "linux"]) {
+    writeFileSync(join(DIST, "download", `${os}.html`), downloadFallback(os, data.releases.stable));
+  }
 
   const hashes = new Map();
   const assets = (path) => {
