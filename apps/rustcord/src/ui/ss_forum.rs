@@ -643,5 +643,6 @@ pub(super) fn take_emoji(ctx: &egui::Context, st: &mut Ss) {
                 }
             }
         }
+        EmojiSlot::RoleIcon => super::role_display::take_icon_emoji(ctx, st, pick),
     }
 }

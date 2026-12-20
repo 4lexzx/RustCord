@@ -26,7 +26,8 @@ pub enum PickerTarget {
     Insert { channel: Id },
     /// The emoji beside one of the poll draft's answers.
     PollAnswer(usize),
-    /// A field of a forum's Channel Settings (its server's emoji only).
+    /// A field of a forum's Channel Settings, or a role's icon in Server
+    /// Settings (the server's own emoji only).
     Settings { channel: Id, slot: EmojiSlot },
     /// Into the bio on Settings → Profiles, at the caret.
     ProfileBio,
@@ -44,6 +45,8 @@ pub enum EmojiSlot {
     /// Server Profile: the emoji of a trait (this one; past the last: a new trait).
     /// Discord takes only Unicode emoji there.
     Trait(usize),
+    /// Server Settings: the icon of the role being edited.
+    RoleIcon,
 }
 
 impl EmojiSlot {
@@ -107,6 +110,19 @@ impl EmojiRules {
     }
 }
 
+/// Something picked from the message box's "@" or "#" list, as it went in.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PickedMention {
+    /// '@' or '#'.
+    pub sigil: char,
+    /// The name after the sigil.
+    pub name: String,
+    /// A person: who (the name becomes `<@id>`).
+    pub user: Option<Id>,
+    /// A role's colour (its pill takes it); 0 for none.
+    pub color: u32,
+}
+
 /// What the composer's "+" menu, sticker picker and app launcher have open.
 #[derive(Default)]
 pub struct ComposeTools {
@@ -162,6 +178,11 @@ pub struct ComposeTools {
     pub mention_searched: Option<(Id, String)>,
     /// "@game": Discord's game search, and the games picked.
     pub games: crate::ui::game_mentions::GameSearch,
+    /// What was picked from the "@" and "#" lists this session, as it went in
+    /// the box: the box shows each as Discord's mention pill, and a person's
+    /// name there (display name, or Streamer Mode's "a…") becomes their mention
+    /// when the message goes.
+    pub picked: Vec<PickedMention>,
     /// Put the cursor in the composer next frame.
     pub focus_composer: bool,
     /// You clicked away from this channel's message box: it stays without the
@@ -533,6 +554,15 @@ pub struct LocalPrefs {
     /// UI zoom (1.0 = 100%).
     pub zoom: f32,
     pub reduced_motion: bool,
+    /// Process Viewer → High Performance Mode: nothing animates (Reduced
+    /// Motion, and menus don't ease in), animated emoji stay still, stickers
+    /// move only when pointed at, and players load only when pressed (no
+    /// Spotify player pages, no webview made ahead on a hover). Your Discord
+    /// settings themselves stay as they are.
+    pub high_performance: bool,
+    /// Activity Privacy → "Listening to SoundCloud": what SoundCloud plays
+    /// in a browser shows in your presence (`crate::soundcloud`). On by default.
+    pub soundcloud_status: bool,
     /// Settings → Language & Time → Time format: 1 12-hour, 2 24-hour, else
     /// Auto (the language's own clock, Discord's default). None until chosen.
     pub time_format: Option<u8>,
@@ -566,6 +596,9 @@ pub struct LocalPrefs {
     /// Tell the RustCord registry you use RustCord (the RustCord badge on
     /// your profile, as other RustCord users see it).
     pub share_rustcord: bool,
+    /// The one-time notice offering the RustCord badge (`share_rustcord`)
+    /// was answered: turned on, or dismissed.
+    pub badge_offered: bool,
     /// The emoji picker's skin tone: 0 none, 1 light … 5 dark.
     pub skin_tone: u8,
     /// Closing the window keeps RustCord running in the notification area:
@@ -628,6 +661,10 @@ pub struct LocalPrefs {
     /// A send button in the message box.
     pub send_button: bool,
     pub streamer_mode: bool,
+    /// Discord's "Automatically enable Streamer Mode if OBS or XSplit are
+    /// running" (its `autoToggle`, on by default): only while Detect
+    /// Running Games is on, the one time RustCord looks at the programs.
+    pub streamer_auto: bool,
     pub streamer_hide_personal: bool,
     pub streamer_hide_invites: bool,
     pub streamer_no_sounds: bool,
@@ -772,7 +809,7 @@ impl LocalPrefs {
 
 impl Default for LocalPrefs {
     fn default() -> Self {
-        Self { zoom: 1.0, reduced_motion: false, time_format: None, hour24: false, sidebar_width: crate::ui::SIDEBAR_DEFAULT, theme_color: None,
+        Self { zoom: 1.0, reduced_motion: false, high_performance: false, soundcloud_status: true, time_format: None, hour24: false, sidebar_width: crate::ui::SIDEBAR_DEFAULT, theme_color: None,
             spellcheck: true,
             self_mute: false,
             self_deaf: false,
@@ -781,6 +818,7 @@ impl Default for LocalPrefs {
             show_dm_profile: true,
             // Off until switched on: it contacts RustCord's own server.
             share_rustcord: false,
+            badge_offered: false,
             skin_tone: 0,
             minimize_to_tray: true,
             windows_title_bar: None,
@@ -805,6 +843,7 @@ impl Default for LocalPrefs {
             sync_theme: true,
             send_button: false,
             streamer_mode: false,
+            streamer_auto: true,
             streamer_hide_personal: true,
             streamer_hide_invites: true,
             streamer_no_sounds: true,
@@ -998,8 +1037,9 @@ pub fn own_zoom_keys(ctx: &egui::Context) {
 pub fn apply_prefs(prefs: &LocalPrefs) {
     use std::sync::atomic::Ordering::Relaxed;
     let reduced = if prefs.reduced_motion_sync { !crate::tray::system_animations() } else { prefs.reduced_motion };
-    crate::ui::REDUCED_MOTION.store(reduced, Relaxed);
-    crate::ui::motion::ENABLED.store(prefs.open_animations, Relaxed);
+    crate::ui::HIGH_PERFORMANCE.store(prefs.high_performance, Relaxed);
+    crate::ui::REDUCED_MOTION.store(reduced || prefs.high_performance, Relaxed);
+    crate::ui::motion::ENABLED.store(prefs.open_animations && !prefs.high_performance, Relaxed);
     crate::ui::CHAT_TEXT.store(prefs.chat_font_size.clamp(12.0, 24.0).to_bits(), Relaxed);
     crate::ui::GROUP_SPACING.store(prefs.group_spacing.clamp(0.0, 24.0).to_bits(), Relaxed);
     crate::ui::UNDERLINE_LINKS.store(prefs.underline_links, Relaxed);
@@ -1015,12 +1055,19 @@ pub fn apply_prefs(prefs: &LocalPrefs) {
     crate::ui::profile_theme::SYNCED.store(prefs.profile_theme_sync, Relaxed);
     crate::ui::CUSTOM_SATURATION.store(if prefs.saturation_custom { prefs.saturation.clamp(0.0, 1.0) } else { 1.0 }.to_bits(), Relaxed);
     crate::ui::HIDE_INVITES.store(prefs.streaming_hides(|p| p.streamer_hide_invites), Relaxed);
+    crate::streamer::set_hides_personal(prefs.streaming_hides(|p| p.streamer_hide_personal));
     crate::ui::IMAGE_ALT.store(prefs.image_descriptions, Relaxed);
     crate::ui::LEGACY_INPUT.store(prefs.legacy_chat_input, Relaxed);
     crate::diagnostics::set_debug(prefs.debug_logging);
     crate::dates::set_clock(prefs.clock());
     crate::spellcheck::ENABLED.store(prefs.spellcheck, Relaxed);
-    crate::ui::STICKER_ANIM.store(prefs.animate_stickers.min(2), Relaxed);
+    crate::ui::STICKER_ANIM.store(sticker_animation(prefs.animate_stickers, prefs.high_performance), Relaxed);
+}
+
+/// Discord's "Play sticker animations" (0 always, 1 on hover, 2 never) as
+/// RustCord follows it: High Performance Mode plays them on hover at most.
+pub fn sticker_animation(setting: u8, high_performance: bool) -> u8 {
+    setting.min(2).max(u8::from(high_performance))
 }
 
 /// Server folders left open last time (Discord remembers them too).
@@ -1828,7 +1875,7 @@ impl RustCord {
     pub fn speak(&mut self, channel: Id, msg: Id) {
         self.stop_speaking();
         let Some(m) = self.store.message(channel, msg) else { return };
-        let who = self.store.nick_in(None, Some(channel), m.author.id).unwrap_or_else(|| m.display_name().to_string());
+        let who = self.store.nick_in(None, Some(channel), m.author.id).unwrap_or_else(|| crate::streamer::author(m).into_owned());
         let said = self.plain_mentions(m, &m.content);
         let text = crate::i18n::trf("{who} said {text}", &[("who", &who), ("text", &said)]);
         #[cfg(windows)]

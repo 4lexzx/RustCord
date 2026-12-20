@@ -70,6 +70,14 @@ pub struct Rejoin {
     pub why: String,
 }
 
+fn voice_session_changed(joined: &mut Option<String>, ready: Option<&str>) -> bool {
+    let Some(ready) = ready else { return false };
+    if joined.as_deref() == Some(ready) {
+        return false;
+    }
+    joined.replace(ready.to_owned()).is_some()
+}
+
 /// What a VOICE_STATE_UPDATE about yourself says to the call.
 #[derive(Debug, PartialEq)]
 enum OwnState {
@@ -105,6 +113,8 @@ fn own_voice_state(guild: Option<Id>, channel: Id, answered: bool, my_session: O
 pub struct DmCall {
     /// Who is still being rung.
     pub ringing: Vec<Id>,
+    /// The voice region the call runs in (streams in it ask for the same one).
+    pub region: Option<String>,
 }
 
 pub struct VoiceSession {
@@ -168,6 +178,10 @@ pub fn ping_color(ms: Option<u32>) -> Color32 {
         Some(ms) if ms >= 150 => VOICE_YELLOW,
         _ => VOICE_GREEN,
     }
+}
+
+fn wait_for_voice_update(reason: &str) -> bool {
+    reason.ends_with("disconnected this device from the call") || reason.ends_with("(4022)")
 }
 
 /// Disconnect reasons that come back identically on every attempt, so an automatic rejoin
@@ -280,13 +294,18 @@ pub struct VoicePrefs {
     /// voice activity. The key is a Windows virtual-key code (0: not set yet).
     pub push_to_talk: bool,
     pub ptt_key: u32,
-    /// System > Custom Keybinds: Toggle Mute and Toggle Deafen (Windows), a
-    /// virtual key (a mouse button too) with `overlay::MOD_*` modifier bits,
-    /// as recorded by `hotkey::toggle_combo_pressed`; key 0: not set.
+    /// System > Custom Keybinds: Toggle Mute, Toggle Deafen, Toggle Screen
+    /// Share and Toggle Streamer Mode (Windows), a virtual key (a mouse button
+    /// too) with `overlay::MOD_*` modifier bits, as recorded by
+    /// `hotkey::toggle_combo_pressed`; key 0: not set.
     pub toggle_mute_key: u32,
     pub toggle_mute_mods: u32,
     pub toggle_deafen_key: u32,
     pub toggle_deafen_mods: u32,
+    pub toggle_screen_share_key: u32,
+    pub toggle_screen_share_mods: u32,
+    pub toggle_streamer_mode_key: u32,
+    pub toggle_streamer_mode_mods: u32,
     /// Input Profile → Custom: the processing switches are yours to set.
     pub custom_profile: bool,
     /// Chosen camera (`voice::CameraDevice::id`) and its name; `None`: the first one.
@@ -358,6 +377,10 @@ impl Default for VoicePrefs {
             sound_uses: Default::default(),
             push_to_talk: false,
             ptt_key: 0,
+            toggle_screen_share_key: 0,
+            toggle_screen_share_mods: 0,
+            toggle_streamer_mode_key: 0,
+            toggle_streamer_mode_mods: 0,
             toggle_mute_key: 0,
             toggle_mute_mods: 0,
             toggle_deafen_key: 0,
@@ -404,6 +427,10 @@ impl VoicePrefs {
         self.toggle_mute_mods = old.toggle_mute_mods;
         self.toggle_deafen_key = old.toggle_deafen_key;
         self.toggle_deafen_mods = old.toggle_deafen_mods;
+        self.toggle_screen_share_key = old.toggle_screen_share_key;
+        self.toggle_screen_share_mods = old.toggle_screen_share_mods;
+        self.toggle_streamer_mode_key = old.toggle_streamer_mode_key;
+        self.toggle_streamer_mode_mods = old.toggle_streamer_mode_mods;
     }
 
     /// A toggle keybind as (key, modifiers), `None` while not set.
@@ -411,6 +438,8 @@ impl VoicePrefs {
         let (key, mods) = match which {
             crate::hotkey::Toggle::Mute => (self.toggle_mute_key, self.toggle_mute_mods),
             crate::hotkey::Toggle::Deafen => (self.toggle_deafen_key, self.toggle_deafen_mods),
+            crate::hotkey::Toggle::ScreenShare => (self.toggle_screen_share_key, self.toggle_screen_share_mods),
+            crate::hotkey::Toggle::StreamerMode => (self.toggle_streamer_mode_key, self.toggle_streamer_mode_mods),
         };
         (key != 0).then_some((key, mods))
     }
@@ -421,6 +450,8 @@ impl VoicePrefs {
         match which {
             crate::hotkey::Toggle::Mute => (self.toggle_mute_key, self.toggle_mute_mods) = (key, mods),
             crate::hotkey::Toggle::Deafen => (self.toggle_deafen_key, self.toggle_deafen_mods) = (key, mods),
+            crate::hotkey::Toggle::ScreenShare => (self.toggle_screen_share_key, self.toggle_screen_share_mods) = (key, mods),
+            crate::hotkey::Toggle::StreamerMode => (self.toggle_streamer_mode_key, self.toggle_streamer_mode_mods) = (key, mods),
         }
     }
 
@@ -537,9 +568,8 @@ impl VoiceUi {
         voice::set_fullscreen_fix(self.prefs.fullscreen_fix);
         // (Push to Talk without a key yet would mute you for good: voice activity until one is set.)
         crate::hotkey::set_push_to_talk((self.prefs.push_to_talk && self.prefs.ptt_key != 0).then_some(self.prefs.ptt_key));
-        use crate::hotkey::Toggle;
         let toggle = |which| self.prefs.toggle_key(which).filter(|_| !self.prefs.toggle_is_push_to_talk(which));
-        crate::hotkey::set_toggle_keys(toggle(Toggle::Mute), toggle(Toggle::Deafen));
+        crate::hotkey::set_toggle_keys(crate::hotkey::Toggle::ALL.map(toggle));
     }
 
     /// Whether the mic test is running. One that stopped by itself (its idle
@@ -766,7 +796,8 @@ impl RustCord {
         let ringing: Vec<Id> = d["ringing"].as_array().into_iter().flatten().filter_map(Id::from_value).collect();
         let me = self.store.me_id();
         log::info!("call: {name} in {channel}, ringing {} ({})", ringing.len(), if me.is_some_and(|m| ringing.contains(&m)) { "including you" } else { "not you" });
-        self.calls.insert(channel, DmCall { ringing });
+        let region = d["region"].as_str().map(str::to_string);
+        self.calls.insert(channel, DmCall { ringing, region });
     }
 
     /// The DM header's video call button: the call, with the camera on once
@@ -880,7 +911,7 @@ impl RustCord {
             if kind != "connected" && !self.calls.contains_key(&channel) && !self.dismissed_calls.contains(&channel) {
                 let other = self.store.channels.get(&channel).and_then(|c| c.recipients.first().map(|u| u.id));
                 let ringing = if kind == "incoming" { vec![me] } else { other.into_iter().collect() };
-                self.calls.insert(channel, DmCall { ringing });
+                self.calls.insert(channel, DmCall { ringing, region: None });
             }
         }
         if let Some(channel) = self.ring_when_connected {
@@ -962,6 +993,21 @@ impl RustCord {
         let share = self.sharing_activity();
         let fresh = std::mem::take(&mut self.spotify_fresh);
         self.backend.send(Command::SpotifyPoll { share, user, fresh });
+    }
+
+    /// What SoundCloud plays in a browser goes into your presence ("Listening
+    /// to SoundCloud", see `soundcloud`) while online; off with "Share my
+    /// activity", or Activity Privacy's SoundCloud switch. The backend is told
+    /// when that changes and after each new session; it hears of songs itself.
+    pub fn soundcloud_tick(&mut self) {
+        if self.demo {
+            return;
+        }
+        let share = self.conn == crate::app::ConnState::Online && self.sharing_activity() && self.prefs.soundcloud_status;
+        if self.soundcloud_sent != Some(share) {
+            self.soundcloud_sent = Some(share);
+            self.backend.send(Command::SoundCloud { share });
+        }
     }
 
     /// Discord's "Share my activity" is on, as far as is known: not until the
@@ -1464,19 +1510,13 @@ impl RustCord {
                 log::info!("voice: this account is in voice elsewhere (channel {ch})");
             }
         }
-        let same_session = self.voice.as_ref().is_some_and(|v| v.gateway_session.is_some() && v.gateway_session == self.store.session_id);
-        if same_session {
-            // The READY of the session the join was sent on: the voice state stands.
+        let Some(v) = self.voice.as_mut() else { return };
+        if v.rejoin.is_some() || !voice_session_changed(&mut v.gateway_session, self.store.session_id.as_deref()) {
             return;
         }
-        if self.voice.as_ref().is_some_and(|v| v.rejoin.is_none()) {
-            if let Some(v) = self.voice.as_mut() {
-                // Not a failure of the call itself: don't spend the backoff on it.
-                v.attempt = v.attempt.saturating_sub(1);
-                v.gateway_session = self.store.session_id.clone();
-            }
-            self.schedule_rejoin(crate::i18n::tr("the connection to Discord was renewed").into());
-        }
+        // Not a failure of the call itself: don't spend the backoff on it.
+        v.attempt = v.attempt.saturating_sub(1);
+        self.schedule_rejoin(crate::i18n::tr("the connection to Discord was renewed").into());
     }
 
     /// Drives rejoins and the join timeout; cheap, runs every frame.
@@ -1605,7 +1645,7 @@ impl RustCord {
                     // Close 4014: moved or disconnected by a moderator, or the channel was
                     // deleted. Send nothing, as Discord's client: a move brings a new voice
                     // server, anything else a voice state with no channel.
-                    Some(r) if r.ends_with("disconnected this device from the call") => {
+                    Some(r) if wait_for_voice_update(&r) => {
                         v.started = false;
                         v.connected = false;
                         v.dropped = true;
@@ -1989,6 +2029,18 @@ mod tests {
     }
 
     #[test]
+    fn a_queued_voice_join_adopts_its_first_gateway_session() {
+        let mut joined = None;
+        assert!(!voice_session_changed(&mut joined, Some("first")));
+        assert_eq!(joined.as_deref(), Some("first"));
+        assert!(!voice_session_changed(&mut joined, Some("first")));
+        assert!(!voice_session_changed(&mut joined, None));
+        assert_eq!(joined.as_deref(), Some("first"));
+        assert!(voice_session_changed(&mut joined, Some("second")));
+        assert!(!voice_session_changed(&mut joined, Some("second")));
+    }
+
+    #[test]
     fn your_own_voice_state_is_read_against_the_call() {
         let (guild, here, there) = (Some(Id(1)), Id(10), Id(11));
         let state = |g: u64, c: Option<u64>, session: &str| serde_json::json!({ "guild_id": g.to_string(), "channel_id": c.map(|c| c.to_string()), "session_id": session });
@@ -2012,6 +2064,15 @@ mod tests {
         assert_eq!(endpoint_name("wss://rotterdam1234.discord.media"), "rotterdam1234");
         assert_eq!(ping_color(Some(23)), VOICE_GREEN);
         assert_eq!(ping_color(Some(400)), VOICE_RED);
+    }
+
+    #[test]
+    fn a_voice_move_waits_for_the_gateway_instead_of_rejoining() {
+        assert!(wait_for_voice_update("Discord disconnected this device from the call"));
+        assert!(wait_for_voice_update("Discord voice call was terminated (4022)"));
+        assert!(!wait_for_voice_update("Discord voice disconnected this device: rate limited (4021)"));
+        assert!(!wait_for_voice_update("Discord voice session is no longer valid; rejoin the call (4006)"));
+        assert!(!wait_for_voice_update("Voice connection timed out"));
     }
 
     #[test]
