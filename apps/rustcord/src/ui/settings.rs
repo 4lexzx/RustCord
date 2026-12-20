@@ -3163,6 +3163,7 @@ impl RustCord {
 
     fn plugins_tab(&mut self, ui: &mut Ui, t: &Theme) {
         heading(ui, t, "Rencord Plugins");
+        external_plugins(ui, &mut self.rencord.external);
         ui.label(
             RichText::new(crate::i18n::tr("RustCord's built-in mod system. Plugins tagged \"Vencord port\" work like the Vencord plugin with the same name."))
                 .color(t.text_muted),
@@ -4297,4 +4298,50 @@ fn plan_name(plan: &str) -> &'static str {
         "590665538238152709" => "Server Boost Yearly",
         _ => "Subscription",
     }
+}
+
+fn external_plugins(ui: &mut Ui, plugins: &mut rencord::wasm::External) {
+    use crate::i18n::tr;
+    ui.horizontal_wrapped(|ui| {
+        ui.strong(tr("External plugins"));
+        if ui.button(tr("Reload")).clicked() || !plugins.scanned {
+            if let Some(dir) = crate::paths::config_dir() {
+                plugins.reload(&dir.join("plugins"));
+            }
+        }
+    });
+    for index in 0..plugins.entries().len() {
+        let entry = &plugins.entries()[index];
+        let mut enable = false;
+        let mut disable = false;
+        ui.push_id(&entry.id, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(&entry.id);
+                if entry.enabled() {
+                    disable = ui.button(tr("Disable")).clicked();
+                } else if !entry.pending {
+                    enable = ui.button(tr("Enable")).clicked();
+                }
+                if entry.failed {
+                    ui.label(tr("Plugin disabled after an error."));
+                }
+            });
+            if let Some(hash) = &entry.hash {
+                ui.add(egui::Label::new(hash.as_str()).wrap().selectable(true));
+            }
+            if entry.pending {
+                ui.label(tr("This plugin can read and change messages you send or edit, including private messages. Only enable plugins you trust."));
+                ui.horizontal_wrapped(|ui| {
+                    disable = ui.button(tr("Cancel")).clicked();
+                    enable = ui.button(tr("Confirm")).clicked();
+                });
+            }
+        });
+        if disable {
+            plugins.disable(index);
+        } else if enable {
+            plugins.enable(index);
+        }
+    }
+    ui.add_space(12.0);
 }

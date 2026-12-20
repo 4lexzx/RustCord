@@ -1845,6 +1845,7 @@ impl RustCord {
     }
 
     fn reset_session(&mut self) {
+        self.rencord.external = Default::default();
         self.store = Store::default();
         self.registry.clear();
         self.registry_asked.clear();

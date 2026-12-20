@@ -5974,12 +5974,15 @@ version = "0.4.51-beta.1"
 dependencies = [
  "chrono",
  "discord",
+ "libc",
  "log",
  "regex",
  "serde",
  "serde_json",
+ "sha2",
  "url",
  "wasmi",
+ "wasmparser 0.228.0",
  "wat",
 ]
 
