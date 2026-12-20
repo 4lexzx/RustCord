@@ -92,6 +92,25 @@ pub struct EditState {
 /// Stand-in "server" ID for the Favourites server (no real guild has it).
 pub const FAVORITES: Id = Id(1);
 
+fn ready_place(
+    store: &Store,
+    saved: &mut Option<(Option<Id>, Option<Id>)>,
+    current: (Option<Id>, Option<Id>),
+    cached: bool,
+) -> (Option<Id>, Option<Id>) {
+    let (guild, channel) = saved.unwrap_or(current);
+    let valid = channel.is_some_and(|c| {
+        store.can_open_unasked(c)
+            && (guild == Some(FAVORITES)
+                || (guild.is_none_or(|g| store.guilds.contains_key(&g)) && store.channels[&c].guild_id == guild))
+    });
+    // A channel missing from the cache may still arrive in the live READY.
+    if valid || !cached {
+        *saved = None;
+    }
+    if valid { (guild, channel) } else { (None, None) }
+}
+
 /// Passed to the RustCord a restart starts: it replaces the one running
 /// (which is quitting) rather than asking it to show its window.
 pub const REPLACE_RUNNING: &str = "--replace";
@@ -2457,13 +2476,7 @@ impl RustCord {
                     start.elapsed().as_millis(),
                     crate::diagnostics::ms_since_start()
                 );
-                if self.current_channel.is_none() {
-                    if crate::diagnostics::dev_var("RUSTCORD_DEV_VIEW").as_deref() == Ok("home") {
-                        self.select_guild(None);
-                    } else if !self.restore_saved_nav() {
-                        self.select_guild(self.store.guild_order.first().copied());
-                    }
-                }
+                self.restore_ready_nav(true);
             }
         }
     }
@@ -2525,15 +2538,7 @@ impl RustCord {
                 self.spotify_at = None;
                 self.soundcloud_sent = None;
                 self.sync_rpc_presence();
-                let still_exists = self.current_channel.is_some_and(|c| self.store.channels.contains_key(&c));
-                if crate::diagnostics::dev_var("RUSTCORD_DEV_VIEW").as_deref() == Ok("home") && self.current_channel.is_none() {
-                    self.select_guild(None);
-                } else if !still_exists && !self.restore_saved_nav() {
-                    self.select_guild(self.store.guild_order.first().copied());
-                } else if let Some(c) = self.current_channel {
-                    // New session after a reconnect: subscriptions are gone.
-                    self.subscribe_members(c);
-                }
+                self.restore_ready_nav(false);
                 // (So is the one for the server of the call you're in.)
                 if let Some(guild) = self.voice.as_ref().and_then(|v| v.guild) {
                     self.backend.send(Command::SubscribeGuild(guild));
@@ -3035,21 +3040,23 @@ impl RustCord {
         self.select_channel(channel);
     }
 
-    /// Reopen the server and channel you had open last time (once the
-    /// servers are known). False if there's nothing (left) to reopen.
-    fn restore_saved_nav(&mut self) -> bool {
-        let Some((guild, channel)) = self.restore_nav.take() else { return false };
-        if guild.is_some_and(|g| g != FAVORITES && !self.store.guilds.contains_key(&g)) {
-            return false;
+    fn restore_ready_nav(&mut self, cached: bool) {
+        if self.current_channel.is_none() && crate::diagnostics::dev_var("RUSTCORD_DEV_VIEW").as_deref() == Ok("home") {
+            self.select_guild(None);
+            return;
         }
-        match channel.filter(|c| self.store.can_open_unasked(*c)) {
-            Some(c) => {
-                self.current_guild = guild;
-                self.select_channel(Some(c));
-            }
-            None => self.select_guild(guild),
+        let current = (self.current_guild, self.current_channel);
+        let (guild, channel) = ready_place(&self.store, &mut self.restore_nav, current, cached);
+        self.current_guild = guild;
+        if current != (guild, channel) {
+            self.select_channel(channel);
+        } else if let Some(c) = channel {
+            // A new session needs fresh subscriptions.
+            self.subscribe_members(c);
         }
-        true
+        if channel.is_none() {
+            self.friends_open = true;
+        }
     }
 
     /// Write nav.json. Test windows (started with RUSTCORD_KEEP_OTHERS) don't,
@@ -3060,9 +3067,10 @@ impl RustCord {
         if self.demo || self.screen != Screen::Main || test_window {
             return;
         }
+        let (guild, channel) = self.restore_nav.unwrap_or((self.current_guild, self.current_channel));
         let nav = crate::features::NavState {
-            guild: self.current_guild,
-            channel: self.current_channel,
+            guild,
+            channel,
             last_channel: self.last_channel.iter().map(|(&g, &c)| (g, c)).collect(),
             collapsed: self.collapsed.iter().copied().collect(),
             // (Like Discord, gone ones are let go once the channels are known.)
@@ -3090,6 +3098,7 @@ impl RustCord {
     }
 
     pub fn select_channel(&mut self, channel: Option<Id>) {
+        self.restore_nav = None;
         if channel.is_some() {
             self.discover = None;
         }
@@ -6229,4 +6238,42 @@ pub(crate) fn as_discord_spells(mut emoji: ReactionEmoji) -> ReactionEmoji {
         }
     }
     emoji
+}
+
+#[cfg(test)]
+mod ready_nav_tests {
+    use super::*;
+
+    #[test]
+    fn ready_restores_only_an_available_channel_otherwise_home() {
+        let mut store = Store::default();
+        store.load_ready(&serde_json::json!({
+            "user": {"id": "2", "username": "me"},
+            "guilds": [{"id": "500", "properties": {"name": "S"}, "roles": [],
+                "channels": [{"id": "11", "type": 0, "name": "general", "position": 0}]}],
+        }));
+        let home = (None, None);
+        let server = (Some(Id(500)), Some(Id(11)));
+        assert_eq!(ready_place(&store, &mut None, home, false), home);
+        assert_eq!(ready_place(&store, &mut Some(home), home, true), home);
+        assert_eq!(ready_place(&store, &mut Some(server), home, true), server);
+        assert_eq!(ready_place(&store, &mut None, server, false), server);
+        assert_eq!(ready_place(&store, &mut Some((server.0, Some(Id(12)))), home, false), home);
+        store.guilds.clear();
+        assert_eq!(ready_place(&store, &mut None, server, false), home);
+    }
+
+    #[test]
+    fn ready_retries_a_dm_missing_from_cache_only_until_live_ready() {
+        let mut store = Store::default();
+        let dm = (None, Some(Id(9)));
+        let home = (None, None);
+        let mut saved = Some(dm);
+        assert_eq!(ready_place(&store, &mut saved, home, true), home);
+        store.channels.insert(Id(9), discord::model::Channel { id: Id(9), kind: 1, ..Default::default() });
+        assert_eq!(ready_place(&store, &mut saved, home, false), dm);
+        assert_eq!(saved, None);
+        store.channels.clear();
+        assert_eq!(ready_place(&store, &mut saved, dm, false), home);
+    }
 }
