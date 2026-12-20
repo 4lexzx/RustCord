@@ -183,6 +183,8 @@
   "{name} doesn’t have any activity to share here": "{name} doesn't have any activity to share here",
   "{name} is not accepting friend requests. They'll have to add you to become friends.": "{name} is not accepting friend requests. They’ll have to add you to become friends.",
   "{n} Members": {"plural": "n", "one": "{n} Member", "other": "{n} Members"},
+  "{n} more friends, groups or servers are gone.": {"plural": "n", "one": "{n} more friend, group or server is gone.", "other": "{n} more friends, groups or servers are gone."},
+  "{n} servers": {"plural": "n", "one": "{n} server", "other": "{n} servers"},
   "{total} Results": {"plural": "total", "=0": "No Results", "one": "{total} Result", "other": "{total} Results"},
   "{user} timed out": "{user} Timed Out"
 }

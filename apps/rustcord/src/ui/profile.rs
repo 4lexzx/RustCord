@@ -2052,7 +2052,7 @@ impl RustCord {
 
             // The full profile's Friends Since: after Member Since, before Roles.
             // (Rencord's FriendsSince: in the popout and beside a DM too.)
-            if kind == CardKind::Full || kind != CardKind::Account && self.rencord.enabled(rencord::plugins::vencord_ui::FRIENDS_SINCE_ID).is_some() {
+            if kind == CardKind::Full || (kind != CardKind::Account && self.rencord.enabled(rencord::plugins::vencord_ui::FRIENDS_SINCE_ID).is_some()) {
                 let since = self.store.relationships.get(&user.id).filter(|r| r.kind == 1).and_then(|r| r.since.as_deref()).and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok());
                 if let Some(since) = since {
                     ui.add_space(if kind == CardKind::Popout { 12.0 } else { 24.0 });

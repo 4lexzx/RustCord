@@ -4613,7 +4613,7 @@
   "{n} minutes ago": {"plural": "n", "one": "vor {n} Minute", "other": "vor {n} Minuten"},
   "{n} month ago": {"plural": "n", "one": "vor {n} Monat", "other": "vor {n} Monaten"},
   "{n} months ago": {"plural": "n", "one": "vor {n} Monat", "other": "vor {n} Monaten"},
-  "{n} more friends, groups or servers are gone.": "{n} weitere Freunde, Gruppen oder Server sind weg.",
+  "{n} more friends, groups or servers are gone.": {"plural": "n", "one": "{n} weiterer Freund, Gruppe oder Server ist weg.", "other": "{n} weitere Freunde, Gruppen oder Server sind weg."},
   "{n} non-video participant hidden": "{n} Teilnehmer ohne Video ausgeblendet",
   "{n} non-video participants hidden": "{n} Teilnehmer ohne Video ausgeblendet",
   "{n} online": "{n} online",
