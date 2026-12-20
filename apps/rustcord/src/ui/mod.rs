@@ -71,6 +71,7 @@ mod settings_icons;
 mod shortcuts;
 mod brand_icons;
 mod sidebar;
+mod slash;
 mod typing_fx;
 pub mod ui_theme;
 mod dock;
@@ -847,6 +848,10 @@ impl RustCord {
     /// While files are dragged over the window: "Upload to #channel".
     fn drop_overlay(&self, ctx: &egui::Context) {
         if ctx.input(|i| i.raw.hovered_files.is_empty()) || self.bot_modal.is_some() || self.onboarding_covers_chat() {
+            return;
+        }
+        // (A slash command's file option shows its own box.)
+        if self.command_file_target().is_some() {
             return;
         }
         let Some(ch) = self.current_channel else { return };

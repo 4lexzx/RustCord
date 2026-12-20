@@ -1,4 +1,5 @@
 {
+  "+{count} options": {"plural": "count", "one": "+{count} option", "other": "+{count} options"},
   "A server you joined, {guildName}, broke Discord's rules for [{classification_type}]": "A server you joined, {guildName}, broke Discord’s rules for [{classification_type}]",
   "Active violations — {count}": "Active violations – {count}",
   "Add an optional message…": "Add an optional message...",
@@ -46,6 +47,7 @@
   "Enable/disable sounds that play when you're in a call, like Mute, Unmute, Deafen and more.": "Enable/disable sounds that play when you’re in a call, like Mute, Unmute, Deafen and more.",
   "Enabling this will show the members page in the channel list, allowing you to quickly see who's recently joined your server, and find any users flagged for unusual activity.": "Enabling this will show the members page in the channel list, allowing you to see quickly who’s recently joined your server and find any users flagged for unusual activity.",
   "Enter a message…": "Enter a message...",
+  "Enter {value} characters.": {"plural": "value", "one": "Enter {value} character.", "other": "Enter {value} characters."},
   "Expired violations — {count}": "Expired violations – {count}",
   "Favorite Game": "Favourite Game",
   "Filter messages from server members you may not know.": "Filter messages from server members you might not know.",

@@ -1,4 +1,5 @@
 {
+  "+{count} options": {"plural": "count", "one": "+{count} option", "other": "+{count} options"},
   "Accept the request to send a message, view attachments and use links.": "Accept the request to send a message, view attachments, and use links.",
   "Access your username, avatar and banner": "Access your username, avatar, and banner",
   "Add a location, link or something.": "Add a location, link, or something.",
@@ -59,6 +60,7 @@
   "Enable display name styles – including font, effect and colour – across Discord.": "Enable display name styles — including font, effect, and color — across Discord.",
   "Enable/disable sounds that play when you're in a call, like Mute, Unmute, Deafen and more.": "Enable/disable sounds that play when you’re in a call, like Mute, Unmute, Deafen, and more.",
   "Enter a message…": "Enter a message...",
+  "Enter {value} characters.": {"plural": "value", "one": "Enter {value} character.", "other": "Enter {value} characters."},
   "Family Centre": "Family Center",
   "Favourite Game": "Favorite Game",
   "Favourites": "Favorites",
