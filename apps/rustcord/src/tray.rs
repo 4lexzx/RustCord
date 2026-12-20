@@ -29,11 +29,13 @@ pub enum TrayAction {
     #[cfg(any(windows, target_os = "linux"))]
     VoiceSettings,
     /// Confirmed: log out, clear RustCord's settings and cache, restart.
+    #[cfg_attr(not(windows), allow(dead_code))]
     Reset,
     Restart,
     Quit,
     /// A RustCord notification was clicked: where it goes (None: nowhere,
     /// just the window).
+    #[cfg_attr(not(windows), allow(dead_code))]
     Notification(Option<NotificationTarget>),
     /// Linux: the desktop started showing status notifier items again.
     #[cfg(target_os = "linux")]
