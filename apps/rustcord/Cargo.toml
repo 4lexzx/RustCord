@@ -98,7 +98,9 @@ gstreamer-video = "=0.25.3"
 # extra C library to install, unlike the AppIndicator bindings.
 ksni = { version = "0.3", features = ["blocking"] }
 # Reading the desktop's appearance settings (theme, contrast, reduced motion)
-# from the Settings portal (src/tray.rs), through the zbus ksni already brings.
+# from the Settings portal (src/tray.rs), and desktop notifications
+# (org.freedesktop.Notifications) on the network thread's runtime, through the
+# zbus ksni already brings.
 zbus = { version = "=5.19.0", default-features = false, features = ["tokio", "blocking-api"] }
 # Spell checking (src/spellcheck.rs) against the system's Hunspell dictionaries.
 spellbook = "0.4"
