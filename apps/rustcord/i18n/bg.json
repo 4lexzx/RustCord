@@ -12,6 +12,7 @@
   " added permission overrides for ": " добави замени на разрешения за ",
   " and ": " и ",
   " and 1 other": " и още 1",
+  " and {count} others are typing…": {"plural": "count", "one": " и още {count} пишат…", "other": " и още {count} пишат…"},
   " and {n} others": " и още {n}",
   " are typing…": " пишат…",
   " asked to turn on server subscriptions": " поиска да включи абонаментите за сървъра",

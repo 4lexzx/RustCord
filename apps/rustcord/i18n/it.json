@@ -12,6 +12,7 @@
   " added permission overrides for ": " ha aggiunto permessi specifici per ",
   " and ": " e ",
   " and 1 other": " e un altro",
+  " and {count} others are typing…": {"plural": "count", "one": " e {count} altra persona stanno scrivendo…", "other": " e altre {count} persone stanno scrivendo…"},
   " and {n} others": " e altri {n}",
   " are typing…": " stanno scrivendo…",
   " asked to turn on server subscriptions": " ha chiesto di attivare gli abbonamenti del server",

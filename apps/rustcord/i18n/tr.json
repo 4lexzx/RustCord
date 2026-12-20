@@ -12,6 +12,7 @@
   " added permission overrides for ": " için izin geçersiz kılmaları ekledi: ",
   " and ": " ve ",
   " and 1 other": " ve 1 kişi daha",
+  " and {count} others are typing…": {"plural": "count", "one": " ve {count} kişi daha yazıyor…", "other": " ve {count} kişi daha yazıyor…"},
   " and {n} others": " ve {n} kişi daha",
   " are typing…": " yazıyor…",
   " asked to turn on server subscriptions": " sunucu aboneliklerinin açılmasını istedi",

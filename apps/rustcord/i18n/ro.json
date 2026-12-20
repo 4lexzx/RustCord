@@ -12,6 +12,7 @@
   " added permission overrides for ": " a adăugat suprascrieri de permisiuni pentru ",
   " and ": " și ",
   " and 1 other": " și încă unul",
+  " and {count} others are typing…": {"plural": "count", "one": " și încă {count} persoană scriu…", "other": " și încă {count} persoane scriu…"},
   " and {n} others": {"plural": "n", "few": " și alți {n}", "one": " și încă {n}", "other": " și alți {n}"},
   " are typing…": " scriu…",
   " asked to turn on server subscriptions": " a cerut activarea abonamentelor la server",

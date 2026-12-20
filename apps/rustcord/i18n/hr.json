@@ -12,6 +12,7 @@
   " added permission overrides for ": " je dodao/la nadjačavanja dozvola za ",
   " and ": " i ",
   " and 1 other": " i još 1 osoba",
+  " and {count} others are typing…": {"plural": "count", "one": " i još {count} osoba pišu…", "other": " i još {count} osoba pišu…"},
   " and {n} others": " i još {n} drugih",
   " are typing…": " pišu…",
   " asked to turn on server subscriptions": " je zatražio/la uključivanje pretplata na server",

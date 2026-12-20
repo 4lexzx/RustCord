@@ -12,6 +12,7 @@
   " added permission overrides for ": " pridėjo leidimų išimtis ",
   " and ": " ir ",
   " and 1 other": " ir dar 1",
+  " and {count} others are typing…": {"plural": "count", "one": " ir dar {count} rašo…", "other": " ir dar {count} rašo…"},
   " and {n} others": " ir dar {n}",
   " are typing…": " rašo…",
   " asked to turn on server subscriptions": " paprašė įjungti serverio prenumeratas",
