@@ -165,8 +165,9 @@ fn ask_to_show(name: &SocketAddr, uid: u32, timeout: Duration) -> bool {
     if peer_uid(&stream) != Some(uid) {
         return false;
     }
+    // The word never arrived: start this launch, which replaces the old one.
     if stream.set_read_timeout(Some(timeout)).is_err() || stream.write_all(SHOW).is_err() {
-        return true;
+        return false;
     }
     let mut reply = [0; 2];
     match stream.read_exact(&mut reply) {
