@@ -4360,6 +4360,7 @@ impl RustCord {
             self.toast(crate::i18n::tr("A Rencord plugin blocked this message."), false);
             return;
         }
+        self.notify_plugin_failure();
         // (Discord refuses text on a voice message, whatever a plugin added.)
         if out.voice.is_some() {
             out.content.clear();
@@ -4532,12 +4533,19 @@ impl RustCord {
         self.submit_edit(e);
     }
 
+    pub(crate) fn notify_plugin_failure(&mut self) {
+        if self.rencord.external.take_failure() {
+            self.toast(crate::i18n::tr("Plugin disabled after an error."), true);
+        }
+    }
+
     /// Send an edit as it is (Rencord plugins still have their say).
     pub fn submit_edit(&mut self, mut e: EditState) {
         if !self.rencord.before_edit(e.channel, &mut e.text) {
             self.toast(crate::i18n::tr("A Rencord plugin blocked this edit."), false);
             return;
         }
+        self.notify_plugin_failure();
         // Shown at once (and logged, like Discord's echo of it would be);
         // put back if Discord refuses.
         if let Some(old) = self.store.message(e.channel, e.msg).cloned() {

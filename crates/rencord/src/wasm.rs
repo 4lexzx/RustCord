@@ -88,6 +88,7 @@ fn manifest(folder: &Path) -> Option<String> {
 pub struct External {
     entries: Vec<Entry>,
     active: usize,
+    notice: bool,
     pub scanned: bool,
 }
 
@@ -107,6 +108,10 @@ impl Entry {
 }
 
 impl External {
+    pub fn take_failure(&mut self) -> bool {
+        std::mem::take(&mut self.notice)
+    }
+
     pub fn reload(&mut self, root: &Path) {
         *self = Self {
             scanned: true,
@@ -212,6 +217,7 @@ impl External {
                 e.guest = None;
                 self.active -= 1;
                 e.failed = true;
+                self.notice = true;
             }
         }
     }

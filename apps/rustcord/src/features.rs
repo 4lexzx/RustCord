@@ -1537,6 +1537,7 @@ impl RustCord {
             }
         }
         self.toast_success(crate::i18n::tr("Message forwarded!"));
+        self.notify_plugin_failure();
     }
 
     pub fn destination_name(&self, channel: Id) -> String {

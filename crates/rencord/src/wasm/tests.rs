@@ -150,8 +150,37 @@ fn malformed_results_and_traps_disable_without_changing_text() {
             assert_eq!(host.entries[0].enabled(), i < 3, "{body}");
         }
         assert!(host.entries[0].failed);
+        assert!(host.take_failure());
+        assert!(!host.take_failure());
         assert_eq!(host.active, 0);
     }
+}
+
+#[test]
+fn account_change_discards_guest_and_pending_confirmation() {
+    use discord::model::Id;
+    let tree = Tree::new();
+    let bytes = wat::parse_str(
+        r#"(module (memory (export "memory") 1)
+        (func (export "before_edit") (param i32) (result i64) i64.const 1))"#,
+    )
+    .unwrap();
+    tree.add("running", &bytes);
+    tree.add("waiting", &bytes);
+    let mut host = crate::Rencord::load(None);
+    host.set_me(Some(Id(1)));
+    host.external.reload(&tree.0);
+    start(&mut host.external, 0);
+    host.external.enable(1);
+    let mut text = "sample".to_owned();
+    assert!(host.before_edit(Id(5), &mut text));
+    assert_eq!(text, "s");
+    host.set_me(Some(Id(2)));
+    assert!(host.external.entries().is_empty());
+    assert_eq!(host.external.active, 0);
+    let mut text = "sample".to_owned();
+    assert!(host.before_edit(Id(5), &mut text));
+    assert_eq!(text, "sample");
 }
 
 #[test]
