@@ -108,7 +108,15 @@ fn ready_place(
     if valid || !cached {
         *saved = None;
     }
-    if valid { (guild, channel) } else { (None, None) }
+    if valid {
+        (guild, channel)
+    } else if !cached && guild.is_some_and(|g| g == FAVORITES || store.guilds.contains_key(&g)) {
+        // The channel is gone but its server isn't: that server (its last or
+        // first channel), as before.
+        (guild, None)
+    } else {
+        (None, None)
+    }
 }
 
 /// Passed to the RustCord a restart starts: it replaces the one running
@@ -3047,6 +3055,10 @@ impl RustCord {
         }
         let current = (self.current_guild, self.current_channel);
         let (guild, channel) = ready_place(&self.store, &mut self.restore_nav, current, cached);
+        if guild.is_some() && channel.is_none() {
+            self.select_guild(guild);
+            return;
+        }
         self.current_guild = guild;
         if current != (guild, channel) {
             self.select_channel(channel);
@@ -6258,7 +6270,9 @@ mod ready_nav_tests {
         assert_eq!(ready_place(&store, &mut Some(home), home, true), home);
         assert_eq!(ready_place(&store, &mut Some(server), home, true), server);
         assert_eq!(ready_place(&store, &mut None, server, false), server);
-        assert_eq!(ready_place(&store, &mut Some((server.0, Some(Id(12)))), home, false), home);
+        // A channel that's gone opens its server, if that's still there.
+        assert_eq!(ready_place(&store, &mut Some((server.0, Some(Id(12)))), home, false), (server.0, None));
+        assert_eq!(ready_place(&store, &mut Some((Some(Id(501)), Some(Id(12)))), home, false), home);
         store.guilds.clear();
         assert_eq!(ready_place(&store, &mut None, server, false), home);
     }
