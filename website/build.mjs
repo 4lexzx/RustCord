@@ -286,7 +286,9 @@ async function main() {
       };
       const systems = ["windows", "linux", "macos"]
         .map((os) => `<a href="${href("/download")}#${os}" data-also="${os}">${{ windows: "Windows", linux: "Linux", macos: "macOS" }[os]}</a>`)
-        .join("");
+        // The dots sit between the links, not in them, so they aren't underlined. app.js
+        // removes the visitor's own system; CSS hides the dot that leaves at an end or doubled.
+        .join(`<span class="also-sep" aria-hidden="true">·</span>`);
       const values = {
         version: `<span data-version>${stable.version}</span>`,
         stars: `<b data-stars>${number}</b>`,
