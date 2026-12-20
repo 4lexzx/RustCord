@@ -157,6 +157,8 @@ pub enum Command {
     FetchWallpaper { url: String, backdrop: rencord::theme::Backdrop, view: [f32; 2] },
     /// A text attachment's first 50 KB, for its preview.
     FetchTextPreview(String),
+    /// A Spotify player page (`open.spotify.com/embed/…`), for a link's card.
+    FetchSpotifyPage(String),
     /// Quests + Orbs balance.
     FetchQuests,
     /// Accept a quest (with its sealed traffic metadata), then refresh.
@@ -183,6 +185,10 @@ pub enum Command {
     /// Look at what your Spotify is playing and put it in (or take it out of) your
     /// presence (when the Spotify connection's "Display Spotify as your status" is on).
     SpotifyPoll { user: Id, fresh: bool },
+    /// "Listening to SoundCloud" (`crate::soundcloud`): `share` is whether
+    /// to (online, sharing activity, the switch on). Sent when that changes
+    /// and after each new session; the system says when the song changes.
+    SoundCloud { share: bool },
     /// Turn the camera on (this device id; "" = the first camera) or off, in the running call.
     Camera(Option<String>),
     /// Send a raw gateway payload (e.g. op 31, the soundboard sounds request).
@@ -250,7 +256,8 @@ pub enum Command {
     /// Op 8 by name: members whose username / nickname starts with `query`.
     SearchMembers { guild: Id, query: String },
     /// Go Live, op 18: ask to stream in this call.
-    StreamCreate { guild: Option<Id>, channel: Id },
+    /// `region`: the channel's Region Override, or the DM call's region.
+    StreamCreate { guild: Option<Id>, channel: Id, region: Option<String> },
     /// Op 20: ask to watch this stream.
     StreamWatch(String),
     /// Op 19: stop streaming / watching this stream.
@@ -331,6 +338,8 @@ pub enum Event {
     Wallpaper { url: String, backdrop: rencord::theme::Backdrop, result: Result<(egui::ColorImage, [u8; 3]), String> },
     /// A text attachment's start, and how many bytes of it weren't fetched.
     TextPreview { url: String, result: Result<(String, u64), String> },
+    /// A Spotify player page's facts, by player address.
+    SpotifyPage { src: String, result: Result<crate::ui::spotify_card::Details, String> },
     Profile { user: Id, guild: Option<Id>, result: Result<UserProfile, String> },
     /// A DM channel object to switch to.
     DmOpened(serde_json::Value),
@@ -879,17 +888,25 @@ async fn run(mut rx: UnboundedReceiver<Command>, base: Emitter) {
     let mut suppressed = false;
     // Your camera is on in the call (voice states say so: `self_video`).
     let mut video_on = false;
+    // The voice regions closest to this PC, measured as Discord's desktop app measures
+    // them (see `rtc_regions`).
+    let regions = crate::rtc_regions::Regions::default();
     let voice_state = |guild: Option<Id>, channel: Option<Id>, mute: bool, deaf: bool, video: bool| {
-        serde_json::json!({
-            "op": 4,
-            "d": {
-                "guild_id": guild.map(|g| g.to_string()),
-                "channel_id": channel.map(|c| c.to_string()),
-                "self_mute": mute,
-                "self_deaf": deaf,
-                "self_video": video,
-            }
-        })
+        let mut d = serde_json::json!({
+            "guild_id": guild.map(|g| g.to_string()),
+            "channel_id": channel.map(|c| c.to_string()),
+            "self_mute": mute,
+            "self_deaf": deaf,
+            "self_video": video,
+        });
+        // As the desktop app: in every join or update while in a channel, once measured,
+        // so Discord starts the call in the region that answers fastest, not the one its
+        // IP guess picks (#36). A leave carries none.
+        if let Some(preferred) = regions.preferred().filter(|_| channel.is_some()) {
+            d["preferred_region"] = serde_json::json!(preferred.first());
+            d["preferred_regions"] = serde_json::json!(preferred);
+        }
+        serde_json::json!({ "op": 4, "d": d })
     };
     // Per-person volumes (and local mutes as 0), applied to every call.
     let mut user_volumes: std::collections::HashMap<u64, f32> = std::collections::HashMap::new();
@@ -910,6 +927,9 @@ async fn run(mut rx: UnboundedReceiver<Command>, base: Emitter) {
     let spotify_now: std::sync::Arc<std::sync::Mutex<Option<serde_json::Value>>> = Default::default();
     let spotify_token: std::sync::Arc<std::sync::Mutex<Option<(Option<String>, std::time::Instant)>>> = Default::default();
     let spotify_busy = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    // "Listening to SoundCloud": a task of its own, told whether to share.
+    let (soundcloud, soundcloud_rx) = unbounded_channel();
+    tokio::spawn(crate::soundcloud::run(soundcloud_rx, presence.clone()));
     // Bumped by every login: a look started under the last account doesn't
     // put its token or its track into the next one's.
     let spotify_login = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
@@ -949,6 +969,7 @@ async fn run(mut rx: UnboundedReceiver<Command>, base: Emitter) {
                 if let Some(g) = gateway.take() {
                     let _ = g.send(GatewayCommand::Shutdown);
                 }
+                regions.stop();
                 if let Some(h) = registry.take() {
                     h.abort();
                 }
@@ -1002,7 +1023,7 @@ async fn run(mut rx: UnboundedReceiver<Command>, base: Emitter) {
                     let em = em.clone();
                     presence.lock().map(|mut p| p.start(gtx.clone(), move || em.emit(Event::CustomStatusExpired))).unwrap_or_default()
                 };
-                let (em2, http2, presence2) = (em.clone(), http.clone(), presence.clone());
+                let (em2, http2, presence2, regions2) = (em.clone(), http.clone(), presence.clone(), regions.clone());
                 tokio::spawn(async move {
                     log::info!("gateway: connecting");
                     let emit = move |e: GatewayEvent| {
@@ -1018,6 +1039,7 @@ async fn run(mut rx: UnboundedReceiver<Command>, base: Emitter) {
                         if let GatewayEvent::Dispatch { name, data } = &e {
                             if name == "READY" {
                                 settings_from_ready(data, &presence2, &http2, &em2);
+                                regions2.on_connection_open(http2.plain_client().clone());
                             }
                         }
                         em2.emit(Event::Gateway(e));
@@ -1451,6 +1473,9 @@ async fn run(mut rx: UnboundedReceiver<Command>, base: Emitter) {
                     em.emit(Event::Camera(Ok(None)));
                 }
             }
+            Command::SoundCloud { share } => {
+                let _ = soundcloud.send(crate::soundcloud::Msg::Share { on: share, http: http.clone() });
+            }
             Command::SpotifyPoll { user, fresh } => {
                 use std::sync::atomic::Ordering::SeqCst;
                 // (A new gateway session knows nothing of what was sent before.)
@@ -1789,12 +1814,15 @@ async fn run(mut rx: UnboundedReceiver<Command>, base: Emitter) {
                     em.emit(Event::GuildProfile { guild, result });
                 });
             }
-            Command::StreamCreate { guild, channel } => {
+            Command::StreamCreate { guild, channel, region } => {
                 if let Some(g) = &gateway {
                     let kind = if guild.is_some() { "guild" } else { "call" };
+                    // As web's STREAM_START: the channel's Region Override (or the DM call's
+                    // region), else the measured closest region.
+                    let region = region.or_else(|| regions.preferred().and_then(|p| p.into_iter().next()));
                     let _ = g.send(GatewayCommand::Send(serde_json::json!({
                         "op": 18,
-                        "d": { "type": kind, "guild_id": guild.map(|g| g.to_string()), "channel_id": channel.to_string(), "preferred_region": null }
+                        "d": { "type": kind, "guild_id": guild.map(|g| g.to_string()), "channel_id": channel.to_string(), "preferred_region": region }
                     })));
                 }
             }
@@ -1904,6 +1932,7 @@ async fn run(mut rx: UnboundedReceiver<Command>, base: Emitter) {
                 if let Some(g) = gateway.take() {
                     let _ = g.send(GatewayCommand::Shutdown);
                 }
+                regions.stop();
                 if let Ok(mut p) = presence.lock() {
                     p.stop();
                 }
@@ -1916,6 +1945,7 @@ async fn run(mut rx: UnboundedReceiver<Command>, base: Emitter) {
                 if let Some(g) = gateway.take() {
                     let _ = g.send(GatewayCommand::Shutdown);
                 }
+                regions.stop();
                 if let Ok(mut p) = presence.lock() {
                     p.stop();
                 }
@@ -2029,6 +2059,7 @@ async fn run(mut rx: UnboundedReceiver<Command>, base: Emitter) {
                     em.emit(Event::TextPreview { url, result });
                 });
             }
+            Command::FetchSpotifyPage(src) => spawn_spotify_page(http.plain_client().clone(), src, em.clone()),
             Command::DetectedGame(game) => {
                 if let Ok(mut p) = presence.lock() {
                     p.set_detected(game);
@@ -2253,6 +2284,40 @@ const WALLPAPER_MAX_SIZE: (u32, u32) = (2560, 1600);
 /// decoded off the UI thread and fitted into [`WALLPAPER_MAX_SIZE`]. The
 /// file is kept in the cache folder, so a restart shows it without asking
 /// the theme's site again; only the newest one is kept.
+/// A Spotify player page is at most this big (a playlist's is ~90 KB).
+const SPOTIFY_PAGE_MAX: usize = 1024 * 1024;
+
+/// Fetch a Spotify player page and read its facts (`ui::spotify_card`).
+pub fn spawn_spotify_page(client: reqwest::Client, src: String, em: Emitter) {
+    tokio::spawn(async move {
+        let result = fetch_spotify_page(&client, &src).await;
+        em.emit(Event::SpotifyPage { src, result });
+    });
+}
+
+async fn fetch_spotify_page(client: &reqwest::Client, src: &str) -> Result<crate::ui::spotify_card::Details, String> {
+    // (Only Spotify's player pages: `embed_view::spotify_embed` makes these.)
+    if !src.starts_with("https://open.spotify.com/embed/") {
+        return Err("not a Spotify player".into());
+    }
+    let sent = std::time::Instant::now();
+    let mut resp = client.get(src).header(reqwest::header::ACCEPT, "text/html").send().await.map_err(|e| e.without_url().to_string())?;
+    let status = resp.status();
+    let mut body = Vec::new();
+    while status.is_success() {
+        let Some(chunk) = resp.chunk().await.map_err(|e| e.without_url().to_string())? else { break };
+        body.extend_from_slice(&chunk);
+        if body.len() > SPOTIFY_PAGE_MAX {
+            return Err("the page is too big".into());
+        }
+    }
+    discord::reqlog::record_media("GET", src, sent, Some(status.as_u16()), body.len() as u64, None);
+    if !status.is_success() {
+        return Err(format!("the page answered {status}"));
+    }
+    crate::ui::spotify_card::parse(&String::from_utf8_lossy(&body))
+}
+
 pub fn spawn_wallpaper_fetch(client: reqwest::Client, url: String, backdrop: rencord::theme::Backdrop, view: [f32; 2], em: Emitter) {
     tokio::spawn(async move {
         let result = fetch_wallpaper(&client, &url, backdrop, view).await;
