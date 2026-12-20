@@ -1,9 +1,5 @@
-//! Server Settings → Server Profile, as Discord's page (2026-12): the name
-//! and icon (saved with `PATCH /guilds/{id}`), then the banner colour,
-//! traits, description and games (saved with `PATCH /guilds/{id}/profile`,
-//! only what changed: a Server Tag's fields are never sent from here, so
-//! they and their rate limit are left alone), with the server's card beside
-//! them as it will look.
+//! Server Profile sends one complete profile on save. Server Tag owns the
+//! badge and tag fields, which have a separate rate limit.
 
 use super::*;
 use crate::i18n::{tr, trf};
@@ -23,17 +19,17 @@ const GAP: f32 = 8.0;
 
 /// The banner presets: the colour Discord saves (the swatch's top) and the
 /// swatch's bottom (as Discord's swatches fade lighter downwards).
-pub(super) const BANNERS: [(u32, u32); 10] = [
-    (0xc8c3b3, 0xfefefd),
-    (0xff1c90, 0xff8de5),
-    (0xe81d1e, 0xff8569),
-    (0xe86e1d, 0xffc370),
-    (0xe8c02f, 0xfffe88),
-    (0x71368a, 0xc382dc),
-    (0x029ffc, 0x91f2ff),
-    (0x4fe2ca, 0xaefdfc),
-    (0x406601, 0x90b554),
-    (0x272727, 0x6d6d6d),
+const BANNERS: [(Option<&str>, u32); 10] = [
+    (None, 0xfefefd),
+    (Some("#ff1c90"), 0xff8de5),
+    (Some("#e81d1e"), 0xff8569),
+    (Some("#e86e1d"), 0xffc370),
+    (Some("#e8c02f"), 0xfffe88),
+    (Some("#71368a"), 0xc382dc),
+    (Some("#029FFC"), 0x91f2ff),
+    (Some("#4fe2ca"), 0xaefdfc),
+    (Some("#406601"), 0x90b554),
+    (Some("#272727"), 0x6d6d6d),
 ];
 
 /// A trait: a word or two about the server, with a Unicode emoji.
@@ -42,17 +38,23 @@ pub(super) struct TraitDraft {
     /// Keep custom emoji from legacy traits until replaced.
     emoji_id: Option<Id>,
     pub emoji: Option<String>,
-    animated: bool,
+    animated: Option<bool>,
     pub label: String,
 }
 
 /// What `GET /guilds/{id}/profile` says that this page edits.
 #[derive(Clone, PartialEq, Debug, Default)]
 pub(super) struct ProfileDraft {
-    pub description: String,
-    /// The banner: `brand_color_primary` (None: never chosen).
-    pub brand: Option<u32>,
+    name: String,
+    has_name: bool,
+    description: String,
+    has_description: bool,
+    icon_hash: Option<String>,
+    visibility: Option<Value>,
+    // Keep the wire spelling, including Zephyr's uppercase hex digits.
+    brand: Option<String>,
     custom_banner: Option<String>,
+    has_custom_banner: bool,
     pub traits: [TraitDraft; MAX_TRAITS],
     pub games: Vec<Id>,
 }
@@ -66,20 +68,29 @@ impl ProfileDraft {
             *slot = TraitDraft {
                 emoji_id: vid(t, "emoji_id"),
                 emoji: t["emoji_name"].as_str().filter(|s| !s.is_empty() && s.len() <= 128).map(String::from),
-                animated: vbool(t, "emoji_animated"),
+                animated: t["emoji_animated"].as_bool(),
                 label: vstr(t, "label").chars().take(TRAIT_MAX).collect(),
             };
         }
         Self {
+            name: vstr(v, "name").chars().take(100).collect(),
+            has_name: v["name"].is_string(),
             description: vstr(v, "description").chars().take(DESCRIPTION_MAX).collect(),
-            brand: v["brand_color_primary"].as_str().and_then(|s| u32::from_str_radix(s.trim_start_matches('#'), 16).ok()),
+            has_description: v["description"].is_string(),
+            icon_hash: v["icon_hash"].as_str().filter(|s| s.len() <= 128).map(String::from),
+            visibility: v.get("visibility").filter(|v| v.is_number() || v.as_str().is_some_and(|s| s.len() <= 128)).cloned(),
+            brand: v["brand_color_primary"].as_str().filter(|s| s.len() <= 32).map(String::from),
             custom_banner: v["custom_banner_hash"].as_str().filter(|s| s.len() <= 128).map(String::from),
+            has_custom_banner: v.get("custom_banner_hash").is_some(),
             traits,
             games: v["game_application_ids"].as_array().into_iter().flatten().filter_map(Id::from_value).take(MAX_GAMES).collect(),
         }
     }
 
     pub(super) fn validate(&self) -> Result<(), String> {
+        if (self.has_name || !self.name.is_empty()) && !(2..=100).contains(&self.name.trim().chars().count()) {
+            return Err(tr("Server names must be between 2 and 100 characters long.").into());
+        }
         for (index, t) in self.traits.iter().enumerate() {
             if (t.emoji_id.is_some() || t.emoji.is_some()) && t.label.trim().is_empty() {
                 let field = trf("Trait {index}", &[("index", &(index + 1))]);
@@ -89,39 +100,51 @@ impl ProfileDraft {
         Ok(())
     }
 
-    /// The `PATCH /guilds/{id}/profile` body: only what changed from `orig`.
-    pub fn body(&self, orig: &Self) -> Map<String, Value> {
-        let mut b = Map::new();
-        if self.description.trim() != orig.description.trim() {
-            let d = self.description.trim();
-            b.insert("description".into(), json!(d));
+    /// The profile serializer distinguishes an absent field from an explicit
+    /// null (clear). Only fields owned by this page belong in this request.
+    pub(super) fn body(&self, icon: &IconEdit) -> Value {
+        let icon = match icon {
+            IconEdit::Keep => self.icon_hash.as_deref(),
+            IconEdit::New { data_uri } => Some(data_uri.as_ref()),
+            IconEdit::Remove => None,
+        };
+        let traits: Vec<_> = self.traits.iter().enumerate().filter(|(_, t)| !t.label.is_empty()).map(|(i, t)| {
+            let mut item = json!({ "label": t.label, "position": i });
+            if let Some(id) = t.emoji_id {
+                item["emoji_id"] = json!(id);
+            }
+            if let Some(name) = &t.emoji {
+                item["emoji_name"] = json!(name);
+            }
+            if let Some(animated) = t.animated {
+                item["emoji_animated"] = json!(animated);
+            }
+            item
+        }).collect();
+        let mut body = json!({
+            "icon": icon,
+            "brand_color_primary": self.brand,
+            "traits": traits,
+            "game_application_ids": self.games,
+        });
+        if self.has_name || !self.name.is_empty() {
+            body["name"] = json!(self.name);
         }
-        if self.brand != orig.brand {
-            b.insert("brand_color_primary".into(), json!(self.brand.map(|c| format!("#{c:06x}"))));
+        if self.has_description || !self.description.is_empty() {
+            body["description"] = json!(self.description);
         }
-        if orig.custom_banner.is_some() && self.custom_banner.is_none() {
-            b.insert("custom_banner".into(), Value::Null);
+        if self.has_custom_banner {
+            body["custom_banner"] = json!(self.custom_banner);
         }
-        if self.traits.iter().zip(&orig.traits).any(|(a, b)| {
-            a.label.trim() != b.label.trim() || a.emoji != b.emoji || a.emoji_id != b.emoji_id || a.animated != b.animated
-        }) {
-            let traits = self.traits.iter().enumerate().filter(|(_, t)| !t.label.trim().is_empty()).map(|(i, t)| {
-                let mut item = json!({ "label": t.label.trim(), "position": i });
-                if let Some(id) = t.emoji_id {
-                    item["emoji_id"] = json!(id.to_string());
-                }
-                if let Some(name) = &t.emoji {
-                    item["emoji_name"] = json!(name);
-                    item["emoji_animated"] = json!(t.animated);
-                }
-                item
-            }).collect();
-            b.insert("traits".into(), Value::Array(traits));
+        if let Some(visibility) = &self.visibility {
+            body["visibility"] = visibility.clone();
         }
-        if self.games != orig.games {
-            b.insert("game_application_ids".into(), json!(self.games.iter().map(|g| g.to_string()).collect::<Vec<_>>()));
-        }
-        b
+        body
+    }
+
+    fn select_banner(&mut self, colour: Option<&str>) {
+        self.brand = colour.map(String::from);
+        self.custom_banner = None;
     }
 
     fn toggle_game(&mut self, id: Id) {
@@ -133,12 +156,26 @@ impl ProfileDraft {
     }
 }
 
-/// Replace the emoji without disturbing the label or other slots.
-pub(super) fn set_trait_emoji(d: &mut ProfileDraft, i: usize, emoji: String) {
-    if let Some(t) = d.traits.get_mut(i) {
-        t.emoji = Some(emoji);
+/// The picker's primary names match Discord's names[0]. This reverse
+/// lookup runs only on a pick, so it needs no second global lookup table.
+fn trait_name(emoji: &str) -> Option<String> {
+    let same = |a: &str, b: &str| a.chars().filter(|c| *c != '\u{fe0f}').eq(b.chars().filter(|c| *c != '\u{fe0f}'));
+    let tone = crate::emoji_data::SKIN_TONES.iter().find_map(|(base, variants)| {
+        variants.iter().position(|v| same(v, emoji)).map(|i| (*base, i + 1))
+    });
+    let base = tone.map_or(emoji, |(base, _)| base);
+    let (_, name) = crate::emoji_data::CATEGORIES.iter().flat_map(|(_, items)| items.iter()).find(|(e, _)| same(e, base))?;
+    Some(match tone {
+        Some((_, n)) => format!("{name}::skin-tone-{n}"),
+        None => (*name).to_owned(),
+    })
+}
+
+pub(super) fn set_trait_emoji(d: &mut ProfileDraft, i: usize, emoji: &str) {
+    if let (Some(t), Some(name)) = (d.traits.get_mut(i), trait_name(emoji)) {
+        t.emoji = Some(name);
         t.emoji_id = None;
-        t.animated = false;
+        t.animated = None;
     }
 }
 
@@ -184,10 +221,10 @@ impl ProfileUi {
             self.card.game_application_ids.clone_from(&draft.games);
         }
         self.card.custom_banner_hash.clone_from(&draft.custom_banner);
-        self.card.description = draft.description.trim().to_owned();
-        self.card.brand_color_primary = draft.brand.map(|c| format!("#{c:06x}"));
+        self.card.description.clone_from(&draft.description);
+        self.card.brand_color_primary.clone_from(&draft.brand);
         self.card.traits = draft.traits.iter().filter(|t| !t.label.trim().is_empty())
-            .map(|t| discord::model::GuildTrait { emoji_id: t.emoji_id, emoji_name: t.emoji.clone(), emoji_animated: t.animated, label: t.label.trim().to_owned() })
+            .map(|t| discord::model::GuildTrait { emoji_id: t.emoji_id, emoji_name: t.emoji.clone(), emoji_animated: t.animated.unwrap_or(false), label: t.label.clone() })
             .collect();
         self.applied = Some(draft.clone());
     }
@@ -231,11 +268,6 @@ fn heading(ui: &mut Ui, t: &Theme, text: &str, sub: Option<&str>) {
     ui.add_space(10.0);
 }
 
-/// Two colours a few steps apart at most (a saved banner colour shows its preset).
-fn near(a: u32, b: u32) -> bool {
-    (0..3).all(|i| ((a >> (8 * i)) & 0xff).abs_diff((b >> (8 * i)) & 0xff) <= 12)
-}
-
 /// A swatch fading from `top` to `bottom`, with a ring when chosen.
 fn banner_swatch(ui: &mut Ui, t: &Theme, size: Vec2, (top, bottom): (u32, u32), selected: bool) -> Response {
     let (r, resp) = ui.allocate_exact_size(size, Sense::click());
@@ -263,9 +295,12 @@ impl RustCord {
         title(ui, t, "Server Profile");
         help(ui, t, "Customise how your server appears in invite links and, if enabled, in Server Discovery and Announcement Channel messages");
         ui.add_space(20.0);
-        let Some(gs) = self.store.guilds.get(&g) else { return };
         if st.guild.is_none() {
             self.ss_loaded(ui, t, &tag_guild(g), &format!("/guilds/{g}"), acts);
+            return;
+        }
+        if st.profile.is_none() {
+            self.ss_loaded(ui, t, &tag_profile(g), &format!("/guilds/{g}/profile"), acts);
             return;
         }
         let total = ui.available_width().max(1.0);
@@ -274,8 +309,8 @@ impl RustCord {
         ui.horizontal_top(|ui| {
             ui.vertical(|ui| {
                 ui.set_width(form_w);
-                if let (Some(guild), Some(profile)) = (&st.guild, &st.profile) {
-                    st.profile_ui.update(g, &guild.cur.name, &profile.cur);
+                if let Some(profile) = &st.profile {
+                    st.profile_ui.update(g, &profile.cur.name, &profile.cur);
                 }
                 ui.add_enabled_ui(!st.saving(), |ui| self.ss_profile_form(ui, t, st, acts, g, form_w));
             });
@@ -283,24 +318,23 @@ impl RustCord {
                 ui.add_space(32.0 - ui.spacing().item_spacing.x);
                 ui.vertical(|ui| {
                     ui.set_width(CARD_W);
-                    self.ss_profile_card(ui, t, st, g, gs);
+                    self.ss_profile_card(ui, t, st, g);
                 });
             }
         });
         if !wide && total >= CARD_W && st.profile.is_some() {
             ui.add_space(16.0);
-            self.ss_profile_card(ui, t, st, g, gs);
+            self.ss_profile_card(ui, t, st, g);
         }
     }
 
     fn ss_profile_form(&self, ui: &mut Ui, t: &Theme, st: &mut Ss, acts: &mut Vec<Act>, g: Id, w: f32) {
-        let Some(gs) = self.store.guilds.get(&g) else { return };
-        let Ss { guild, icon: icon_edit, profile, game_query, profile_ui, .. } = st;
-        let Some(edit) = guild.as_mut() else { return };
-        let d = &mut edit.cur;
+        let Ss { icon: icon_edit, profile, game_query, profile_ui, .. } = st;
+        let Some(edit) = profile.as_mut() else { return };
+        let p = &mut edit.cur;
 
         heading(ui, t, "Name", None);
-        input(ui, t, egui::Id::new("ss_guild_name"), &mut d.name, "", 1, 100, w);
+        input(ui, t, egui::Id::new("ss_guild_name"), &mut p.name, "", 1, 100, w);
         divider(ui, t);
 
         heading(ui, t, "Icon", Some("We recommend an image of at least 512x512."));
@@ -309,7 +343,7 @@ impl RustCord {
                 acts.push(Act::PickIcon);
             }
             let has_icon = match &*icon_edit {
-                IconEdit::Keep => gs.guild.icon.is_some(),
+                IconEdit::Keep => p.icon_hash.is_some(),
                 IconEdit::New { .. } => true,
                 IconEdit::Remove => false,
             };
@@ -318,13 +352,6 @@ impl RustCord {
             }
         });
 
-        // The rest is the server's profile.
-        let Some(pe) = profile.as_mut() else {
-            divider(ui, t);
-            self.ss_loaded(ui, t, &tag_profile(g), &format!("/guilds/{g}/profile"), acts);
-            return;
-        };
-        let p = &mut pe.cur;
         divider(ui, t);
 
         heading(ui, t, "Banner", None);
@@ -333,17 +360,15 @@ impl RustCord {
         for row in BANNERS.chunks(5) {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = GAP;
-                for preset in row {
-                    // The first swatch restores the icon-derived default.
-                    let colour = (preset != &BANNERS[0]).then_some(preset.0);
-                    let selected = p.custom_banner.is_none() && match (colour, p.brand) {
-                        (Some(x), Some(y)) => near(x, y),
+                for &(colour, bottom) in row {
+                    let top = colour.and_then(|c| u32::from_str_radix(c.trim_start_matches('#'), 16).ok()).unwrap_or(0xc8c3b3);
+                    let selected = p.custom_banner.is_none() && match (colour, p.brand.as_deref()) {
+                        (Some(x), Some(y)) => x.eq_ignore_ascii_case(y),
                         (None, None) => true,
                         _ => false,
                     };
-                    if banner_swatch(ui, t, vec2(sw, sh), *preset, selected).clicked() {
-                        p.brand = colour;
-                        p.custom_banner = None;
+                    if banner_swatch(ui, t, vec2(sw, sh), (top, bottom), selected).clicked() {
+                        p.select_banner(colour);
                     }
                 }
             });
@@ -388,7 +413,7 @@ impl RustCord {
                                 let eresp = eresp.on_hover_ui(|ui| { ui.label(trf("Add emoji for trait {index}", &[("index", &(i + 1))])); }).on_hover_cursor(CursorIcon::PointingHand);
                                 eresp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), trf("Add emoji for trait {index}", &[("index", &(i + 1))])));
                                 let emoji = super::super::popups::card_cache(ui, ("trait_image", slot.emoji_id, &slot.emoji, slot.animated));
-                                match emoji.get_or_init(|| super::super::emoji_image(slot.emoji_id, slot.emoji.as_deref(), slot.animated)) {
+                                match emoji.get_or_init(|| super::super::emoji_image(slot.emoji_id, slot.emoji.as_deref(), slot.animated.unwrap_or(false))) {
                                     Some(u) => egui::Image::new(u.as_str()).paint_at(ui, er.shrink(2.0)),
                                     None => {
                                         let c = if eresp.hovered() { t.interactive_hover } else { t.interactive_normal };
@@ -600,15 +625,15 @@ impl RustCord {
     }
 
     /// The card as it will look with the changes made here.
-    fn ss_profile_card(&self, ui: &mut Ui, t: &Theme, st: &mut Ss, g: Id, gs: &crate::store::GuildState) {
-        let (Some(guild), Some(profile)) = (&st.guild, &st.profile) else { return };
-        st.profile_ui.update(g, &guild.cur.name, &profile.cur);
+    fn ss_profile_card(&self, ui: &mut Ui, t: &Theme, st: &mut Ss, g: Id) {
+        let Some(profile) = &st.profile else { return };
+        st.profile_ui.update(g, &profile.cur.name, &profile.cur);
         let p = &st.profile_ui.card;
-        let cached = super::super::popups::card_cache(ui, ("preview_icon", g, &gs.guild.icon));
+        let cached = super::super::popups::card_cache(ui, ("preview_icon", g, &p.icon_hash));
         let icon = match &st.icon {
             IconEdit::New { .. } => Some(egui::ImageSource::from(ICON_PREVIEW)),
             IconEdit::Remove => None,
-            IconEdit::Keep => cached.get_or_init(|| gs.guild.icon_url(128)).as_deref().map(egui::ImageSource::from),
+            IconEdit::Keep => cached.get_or_init(|| p.icon_url()).as_deref().map(egui::ImageSource::from),
         };
         Frame::none().fill(t.bg_floating).rounding(12.0).stroke(Stroke::new(1.0_f32, t.border_subtle)).show(ui, |ui| {
             ui.set_width(CARD_W);
@@ -623,68 +648,115 @@ mod tests {
 
     fn profile() -> Value {
         json!({
-            "id": "1", "tag": "SOL", "badge": 6, "badge_color_primary": "#0077ff",
-            "description": "Hello", "brand_color_primary": "#c8c3b3",
+            "id": "1", "name": "Arcade", "icon_hash": "old-icon", "custom_banner_hash": "banner",
+            "tag": "SOL", "badge": 6, "badge_color_primary": "#0077ff", "visibility": 2,
+            "description": "  Hello  ", "brand_color_primary": "#aBcDeF",
             "traits": [
-                { "emoji_id": null, "emoji_name": "🐧", "emoji_animated": false, "label": "linux", "position": 1 },
-                { "emoji_id": null, "emoji_name": "😁", "emoji_animated": false, "label": "amicizie", "position": 0 }
+                { "emoji_name": "penguin", "label": "linux", "position": 1 },
+                { "emoji_id": "42", "emoji_name": "wave", "emoji_animated": false, "label": "friends", "position": 0 }
+            ],
+            "game_application_ids": ["356942674672091136"],
+        })
+    }
+
+    fn expected() -> Value {
+        json!({
+            "name": "Arcade", "icon": "old-icon", "custom_banner": "banner", "visibility": 2,
+            "description": "  Hello  ", "brand_color_primary": "#aBcDeF",
+            "traits": [
+                { "emoji_id": "42", "emoji_name": "wave", "emoji_animated": false, "label": "friends", "position": 0 },
+                { "emoji_name": "penguin", "label": "linux", "position": 1 }
             ],
             "game_application_ids": ["356942674672091136"],
         })
     }
 
     #[test]
-    fn draft_reads_the_profile_in_trait_order() {
-        let d = ProfileDraft::from_value(&profile());
-        assert_eq!(d.description, "Hello");
-        assert_eq!(d.brand, Some(0xc8c3b3));
-        assert_eq!(d.traits.iter().take(2).map(|t| t.label.as_str()).collect::<Vec<_>>(), ["amicizie", "linux"]);
-        assert_eq!(d.games, [Id(356942674672091136)]);
+    fn whole_profile_preserves_original_values_and_excludes_tag_and_badge() {
+        let draft = ProfileDraft::from_value(&profile());
+        assert_eq!(draft.body(&IconEdit::Keep), expected());
+        let mut guild = GuildDraft::from_value(&profile());
+        let original = guild.clone();
+        assert!(guild.body(&original).is_empty());
+        guild.afk_timeout = 600;
+        assert_eq!(Value::Object(guild.body(&original)), json!({"afk_timeout":600}));
     }
 
     #[test]
-    fn only_what_changed_is_sent_and_never_the_tag() {
-        let orig = ProfileDraft::from_value(&profile());
-        let mut d = orig.clone();
-        assert!(d.body(&orig).is_empty());
-        d.brand = Some(0xff1c90);
-        d.toggle_game(Id(363445589247131668));
-        let b = d.body(&orig);
-        assert_eq!(b.keys().map(String::as_str).collect::<Vec<_>>(), ["brand_color_primary", "game_application_ids"]);
-        assert_eq!(b["brand_color_primary"], "#ff1c90");
-        assert_eq!(b["game_application_ids"], json!(["356942674672091136", "363445589247131668"]));
-        assert!(!b.keys().any(|k| k.starts_with("tag") || k.starts_with("badge")));
+    fn name_and_icons_go_to_the_profile() {
+        let mut draft = ProfileDraft::from_value(&profile());
+        let mut body = expected();
+        draft.name = "New name".into();
+        body["name"] = json!("New name");
+        assert_eq!(draft.body(&IconEdit::Keep), body);
+        let data = "data:image/png;base64,YQ==";
+        body["icon"] = json!(data);
+        assert_eq!(draft.body(&IconEdit::New { data_uri: data.into() }), body);
+        body["icon"] = Value::Null;
+        assert_eq!(draft.body(&IconEdit::Remove), body);
     }
 
     #[test]
-    fn traits_go_in_order_without_empty_ones() {
-        let orig = ProfileDraft::from_value(&profile());
-        let mut d = orig.clone();
-        d.traits[0] = TraitDraft::default();
-        set_trait_emoji(&mut d, 2, "🎮".into());
-        d.traits[2].label = "gaming".into();
-        let b = d.body(&orig);
-        assert_eq!(
-            b["traits"],
-            json!([
-                { "emoji_name": "🐧", "emoji_animated": false, "label": "linux", "position": 1 },
-                { "emoji_name": "🎮", "emoji_animated": false, "label": "gaming", "position": 2 }
-            ])
-        );
-        // An emptied description is cleared.
-        d.description = " ".into();
-        assert_eq!(d.body(&orig)["description"], "");
+    fn presets_and_default_clear_a_custom_banner() {
+        let mut draft = ProfileDraft::from_value(&profile());
+        let mut body = expected();
+        body["custom_banner"] = Value::Null;
+        let colours = ["#ff1c90", "#e81d1e", "#e86e1d", "#e8c02f", "#71368a", "#029FFC", "#4fe2ca", "#406601", "#272727"];
+        for ((colour, _), expected) in BANNERS.iter().skip(1).zip(colours) {
+            draft.select_banner(*colour);
+            body["brand_color_primary"] = json!(expected);
+            assert_eq!(draft.body(&IconEdit::Keep), body);
+        }
+        let mut draft = ProfileDraft::from_value(&profile());
+        draft.select_banner(BANNERS[0].0);
+        body["brand_color_primary"] = Value::Null;
+        assert_eq!(draft.body(&IconEdit::Keep), body);
     }
 
     #[test]
-    fn emoji_requires_a_label_and_plain_text_omits_emoji_fields() {
-        let mut draft = ProfileDraft::default();
-        set_trait_emoji(&mut draft, 4, "🎲".into());
-        draft.traits[4].label = "  ".into();
+    fn missing_fields_and_explicit_nulls_are_distinct() {
+        let mut draft = ProfileDraft::from_value(&json!({"name":null,"description":null,"visibility":null}));
+        let mut body = json!({"icon":null,"brand_color_primary":null,"traits":[],"game_application_ids":[]});
+        assert_eq!(draft.body(&IconEdit::Keep), body);
+        draft = ProfileDraft::from_value(&json!({"description":"text","custom_banner_hash":null}));
+        draft.description.clear();
+        body["description"] = json!("");
+        body["custom_banner"] = Value::Null;
+        assert_eq!(draft.body(&IconEdit::Keep), body);
+    }
+
+    #[test]
+    fn new_traits_keep_positions_and_use_primary_names() {
+        let mut draft = ProfileDraft::from_value(&profile());
+        set_trait_emoji(&mut draft, 4, "🎮");
         assert!(draft.validate().is_err());
-        draft.traits[4] = TraitDraft { label: "Chess".into(), ..Default::default() };
+        draft.traits[4].label = "  gaming ".into();
         assert!(draft.validate().is_ok());
-        assert_eq!(draft.body(&ProfileDraft::default())["traits"], json!([{"position":4,"label":"Chess"}]));
+        let mut body = expected();
+        if let Some(traits) = body["traits"].as_array_mut() {
+            traits.push(json!({"position":4,"label":"  gaming ","emoji_name":"video_game"}));
+        }
+        assert_eq!(draft.body(&IconEdit::Keep), body);
+        set_trait_emoji(&mut draft, 0, "👍🏽");
+        body["traits"][0] = json!({"position":0,"label":"friends","emoji_name":"thumbsup::skin-tone-3"});
+        assert_eq!(draft.body(&IconEdit::Keep), body);
+        draft.traits[1] = TraitDraft { label: "text".into(), ..Default::default() };
+        body["traits"][1] = json!({"position":1,"label":"text"});
+        assert_eq!(draft.body(&IconEdit::Keep), body);
+    }
+
+    #[test]
+    fn named_and_legacy_emoji_render_and_round_trip() {
+        let image = |name| crate::ui::emoji_image(None, Some(name), false);
+        assert_eq!(trait_name("🐧").as_deref(), Some("penguin"));
+        assert_eq!(image("penguin"), image("🐧"));
+        assert_eq!(image("thumbsup::skin-tone-3"), image("👍🏽"));
+        assert!(image("thumbsup::skin-tone-3").is_some());
+        let mut value = profile();
+        value["traits"][0]["emoji_name"] = json!("🐧");
+        let mut body = expected();
+        body["traits"][1]["emoji_name"] = json!("🐧");
+        assert_eq!(ProfileDraft::from_value(&value).body(&IconEdit::Keep), body);
     }
 
     #[test]
@@ -744,16 +816,6 @@ mod tests {
     }
 
     #[test]
-    fn choosing_default_clears_colour_and_an_existing_custom_banner() {
-        let mut original = ProfileDraft::from_value(&profile());
-        original.custom_banner = Some("abc".into());
-        let mut draft = original.clone();
-        draft.brand = None;
-        draft.custom_banner = None;
-        assert_eq!(Value::Object(draft.body(&original)), json!({"brand_color_primary":null,"custom_banner":null}));
-    }
-
-    #[test]
     fn saves_keep_the_profile_dirty_until_its_own_response() {
         let mut state = Ss::new(Target::Server(Id(1)), Page::Overview);
         state.load_profile(&profile());
@@ -775,16 +837,10 @@ mod tests {
     }
 
     #[test]
-    fn a_saved_colour_shows_the_nearest_preset() {
-        assert!(near(0xc8c3b3, 0xc5c0af));
-        assert!(!near(0xc8c3b3, 0xe8c02f));
-    }
-
-    #[test]
     fn at_most_five_traits_and_twenty_games() {
         let mut d = ProfileDraft::default();
         for i in 0..7 {
-            set_trait_emoji(&mut d, i, "⭐".into());
+            set_trait_emoji(&mut d, i, "⭐");
         }
         assert_eq!(d.traits.len(), MAX_TRAITS);
         for i in 0..30 {

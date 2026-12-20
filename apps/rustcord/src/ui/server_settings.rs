@@ -415,8 +415,6 @@ impl<T: Clone + PartialEq> Edit<T> {
 
 #[derive(Clone, PartialEq, Default)]
 struct GuildDraft {
-    name: String,
-    description: String,
     system_channel: Option<Id>,
     system_flags: u64,
     afk_channel: Option<Id>,
@@ -429,8 +427,6 @@ struct GuildDraft {
 impl GuildDraft {
     fn from_value(v: &Value) -> Self {
         Self {
-            name: vstr(v, "name").to_string(),
-            description: vstr(v, "description").to_string(),
             system_channel: vid(v, "system_channel_id"),
             system_flags: vu64(v, "system_channel_flags"),
             afk_channel: vid(v, "afk_channel_id"),
@@ -441,6 +437,30 @@ impl GuildDraft {
             notifications: vu64(v, "default_message_notifications") as u8,
             progress_bar: vbool(v, "premium_progress_bar_enabled"),
         }
+    }
+
+    /// Guild settings outside Server Profile still use PATCH /guilds/{id}.
+    fn body(&self, orig: &Self) -> Map<String, Value> {
+        let mut b = Map::new();
+        if self.system_channel != orig.system_channel {
+            b.insert("system_channel_id".into(), opt_id(self.system_channel));
+        }
+        if self.system_flags != orig.system_flags {
+            b.insert("system_channel_flags".into(), json!(self.system_flags));
+        }
+        if self.afk_channel != orig.afk_channel {
+            b.insert("afk_channel_id".into(), opt_id(self.afk_channel));
+        }
+        if self.afk_timeout != orig.afk_timeout {
+            b.insert("afk_timeout".into(), json!(self.afk_timeout));
+        }
+        if self.notifications != orig.notifications {
+            b.insert("default_message_notifications".into(), json!(self.notifications));
+        }
+        if self.progress_bar != orig.progress_bar {
+            b.insert("premium_progress_bar_enabled".into(), json!(self.progress_bar));
+        }
+        b
     }
 }
 
@@ -1299,26 +1319,6 @@ impl RustCord {
             Pending::SaveGuild(profile) => {
                 let Some(g) = guild else { return };
                 st.guild = Some(Edit::new(GuildDraft::from_value(&v)));
-                st.icon = IconEdit::Keep;
-                if let Some(gs) = self.store.guilds.get_mut(&g) {
-                    if let Some(n) = v["name"].as_str() {
-                        gs.guild.name = n.to_string();
-                    }
-                    gs.guild.icon = v["icon"].as_str().map(String::from);
-                }
-                // The server's card shows the new name and icon too.
-                if let Some(Ok(p)) = self.guild_profiles.get_mut(&g) {
-                    p.name = vstr(&v, "name").to_string();
-                    p.icon_hash = v["icon"].as_str().map(String::from);
-                }
-                if let Some(Ok(Value::Object(card))) = self.api_results.get_mut(&tag_profile(g)) {
-                    if let Some(name) = v.get("name") {
-                        card.insert("name".into(), name.clone());
-                    }
-                    if let Some(icon) = v.get("icon") {
-                        card.insert("icon_hash".into(), icon.clone());
-                    }
-                }
                 self.api_results.insert(tag_guild(g), Ok(v));
                 // Finish the guild update before asking for the new profile.
                 // On failure the profile draft stays dirty for a manual retry.
@@ -1329,7 +1329,23 @@ impl RustCord {
             Pending::SaveProfile => {
                 let Some(g) = guild else { return };
                 st.load_profile(&v);
+                st.icon = IconEdit::Keep;
                 st.tag = None;
+                if let Some(gs) = self.store.guilds.get_mut(&g) {
+                    if let Some(name) = v["name"].as_str() {
+                        name.clone_into(&mut gs.guild.name);
+                    }
+                    if let Some(icon) = v.get("icon_hash") {
+                        gs.guild.icon = icon.as_str().map(String::from);
+                    }
+                }
+                if let Some(Ok(Value::Object(guild))) = self.api_results.get_mut(&tag_guild(g)) {
+                    for (key, field) in [("name", "name"), ("icon", "icon_hash"), ("description", "description")] {
+                        if let Some(value) = v.get(field) {
+                            guild.insert(key.into(), value.clone());
+                        }
+                    }
+                }
                 // The tag card and the tag picker show the same profile.
                 if let Ok(profile) = discord::model::GuildProfile::deserialize(&v) {
                     self.guild_profiles.insert(g, Ok(profile));
@@ -1779,64 +1795,21 @@ impl RustCord {
         match (st.target, st.page) {
             (Target::Server(g), Page::Overview | Page::Engagement | Page::BoostPerks) => {
                 let Some(e) = &st.guild else { return };
-                let (o, c) = (&e.orig, &e.cur);
-                let name = c.name.trim();
-                if !(2..=100).contains(&name.chars().count()) {
-                    self.toast(tr("Server names must be between 2 and 100 characters long."), true);
-                    return;
-                }
-                let mut b = Map::new();
-                if name != o.name {
-                    b.insert("name".into(), json!(name));
-                }
-                // (On Server Profile the description goes with the profile.)
-                if st.page != Page::Overview && c.description != o.description {
-                    let d = c.description.trim();
-                    b.insert("description".into(), if d.is_empty() { Value::Null } else { json!(d) });
-                }
-                if c.system_channel != o.system_channel {
-                    b.insert("system_channel_id".into(), opt_id(c.system_channel));
-                }
-                if c.system_flags != o.system_flags {
-                    b.insert("system_channel_flags".into(), json!(c.system_flags));
-                }
-                if c.afk_channel != o.afk_channel {
-                    b.insert("afk_channel_id".into(), opt_id(c.afk_channel));
-                }
-                if c.afk_timeout != o.afk_timeout {
-                    b.insert("afk_timeout".into(), json!(c.afk_timeout));
-                }
-                if c.notifications != o.notifications {
-                    b.insert("default_message_notifications".into(), json!(c.notifications));
-                }
-                if c.progress_bar != o.progress_bar {
-                    b.insert("premium_progress_bar_enabled".into(), json!(c.progress_bar));
-                }
-                match &st.icon {
-                    IconEdit::Keep => {}
-                    IconEdit::Remove => {
-                        b.insert("icon".into(), Value::Null);
+                let b = e.cur.body(&e.orig);
+                let profile = if st.page == Page::Overview {
+                    let Some(edit) = &st.profile else { return };
+                    if let Err(error) = edit.cur.validate() {
+                        self.toast(error, true);
+                        return;
                     }
-                    IconEdit::New { data_uri, .. } => {
-                        b.insert("icon".into(), json!(&**data_uri));
-                    }
-                }
-                // Server Profile: the rest goes to the server's profile, only what changed.
-                let profile = match (&st.profile, st.page) {
-                    (Some(e), Page::Overview) => {
-                        if let Err(error) = e.cur.validate() {
-                            self.toast(error, true);
-                            return;
-                        }
-                        e.cur.body(&e.orig)
-                    }
-                    _ => Map::new(),
+                    Some(edit.cur.body(&st.icon))
+                } else {
+                    None
                 };
-                if b.is_empty() && profile.is_empty() {
+                if b.is_empty() && profile.is_none() {
                     st.reset();
                     return;
                 }
-                let profile = (!profile.is_empty()).then_some(Value::Object(profile));
                 if !b.is_empty() {
                     self.ss_send(st, Pending::SaveGuild(profile), Method::PATCH, format!("/guilds/{g}"), Some(Value::Object(b)));
                 } else if let Some(body) = profile {

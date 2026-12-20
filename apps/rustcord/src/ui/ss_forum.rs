@@ -628,7 +628,7 @@ pub(super) fn take_emoji(ctx: &egui::Context, st: &mut Ss) {
         EmojiSlot::Trait(i) => {
             if !st.saving() {
                 if let (Some(e), PickedEmoji::Unicode(u)) = (st.profile.as_mut(), pick) {
-                    super::profile_page::set_trait_emoji(&mut e.cur, i, crate::emoji::qualified(&u).into_owned());
+                    super::profile_page::set_trait_emoji(&mut e.cur, i, &u);
                 }
             }
         }

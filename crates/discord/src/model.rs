@@ -363,6 +363,7 @@ pub struct GuildProfile {
     pub icon_hash: Option<String>,
     pub member_count: u64,
     pub online_count: u64,
+    #[serde(deserialize_with = "null_default")]
     pub description: String,
     pub brand_color_primary: Option<String>,
     pub tag: Option<String>,

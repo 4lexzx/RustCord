@@ -1273,6 +1273,10 @@ pub fn emoji_image(id: Option<discord::model::Id>, name: Option<&str>, animated:
         return Some(emoji_img(id, animated, 48));
     }
     let name = name?.trim().trim_matches(':');
+    if let Some((base, tone)) = name.split_once("::skin-tone-") {
+        let emoji = crate::emoji::toned(crate::emoji::by_any_name(base)?, tone.parse().ok()?)?;
+        return Some(crate::emoji::twemoji_url(emoji));
+    }
     let chars: Vec<char> = name.chars().collect();
     if crate::emoji::emoji_len(&chars, 0).is_some() {
         return Some(crate::emoji::twemoji_url(name));
