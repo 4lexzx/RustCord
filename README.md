@@ -210,8 +210,7 @@ xattr -dr com.apple.quarantine /Applications/RustCord.app
 - After an update macOS may ask whether RustCord can use its saved login in your Keychain:
   **Always Allow**. It asks for the microphone in your first call.
 - **What works:** chat, voice calls, Rich Presence and the unread badge on the Dock icon. Go Live
-  screen sharing, video attachments, desktop notifications and spell checking aren't on macOS
-  yet. The camera is experimental on macOS: turn it on in **Settings → Experimental → Cameras on
+  screen sharing, video attachments and desktop notifications aren't on macOS yet. The camera is experimental on macOS: turn it on in **Settings → Experimental → Cameras on
   macOS** (macOS asks for camera access the first time).
 - macOS support is still new, so please [report problems](https://github.com/VRonGitHub/RustCord/issues).
 
@@ -451,6 +450,8 @@ Still stuck? [Report it](https://github.com/VRonGitHub/RustCord/issues/new?templ
 - Search with Discord's Filters window, sort, history and DM search; keyboard navigation of
   messages (Tab in the message box) and Discord's shortcuts (Ctrl + / lists them)
 - Forum channels, threads and the Threads list
+- Slash commands as in Discord: each app's commands as you type `/`, options as pills with member,
+  role and channel pickers, a bot's own suggestions, and Discord's checks before sending
 
 </details>
 
@@ -458,7 +459,8 @@ Still stuck? [Report it](https://github.com/VRonGitHub/RustCord/issues/new?templ
 <summary><b>🏠 Servers, DMs and friends</b></summary>
 
 - Servers with folders, categories and per-channel permission checks, so hidden channels stay hidden
-- Favorites, Stage channels, Discover, Events, Server and Channel Settings, Mod View, onboarding,
+- Favorites, Stage channels, Discover, Events, Server and Channel Settings (with Discord's Server
+  Profile page: traits, games and the server's card as it will look), Mod View, onboarding,
   membership applications, and apps: the App Directory and apps' commands in message and user menus
 - Several accounts: Switch Accounts in the account menu
 - DMs and group DMs, unread state and mention badges synced with Discord
@@ -824,8 +826,8 @@ ever sees it.
 <summary><b>Does it run on macOS or Linux?</b></summary>
 
 Both, as experimental builds (see [Downloads](#downloads)), macOS on Apple Silicon and Intel.
-Everything but, on macOS, Go Live screen sharing, video attachments, desktop notifications and
-spell checking for now. On macOS the camera can be tried as an experiment (Settings → Experimental
+Everything but, on macOS, Go Live screen sharing, video attachments and desktop notifications for
+now. On macOS the camera can be tried as an experiment (Settings → Experimental
 → Cameras on macOS).
 
 </details>
