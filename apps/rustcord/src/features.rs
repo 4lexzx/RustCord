@@ -169,6 +169,7 @@ pub struct ComposeTools {
     pub apps_dismissed: Option<(Id, String)>,
     /// The draft the command list was up for last frame (see `slash_listing`).
     pub apps_listing: Option<(Id, String)>,
+    pub(crate) command_picker: Option<crate::ui::compose_tools::CommandPicker>,
     /// Highlighted command, pending arrow presses, Enter/Tab pressed.
     pub apps_sel: usize,
     pub apps_nav: i32,

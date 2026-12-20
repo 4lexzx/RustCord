@@ -5,7 +5,7 @@ mod call;
 mod chat;
 mod chat_placeholder;
 pub mod emoji_frecency;
-mod compose_tools;
+pub(crate) mod compose_tools;
 mod format_bar;
 pub mod applications;
 mod connections;

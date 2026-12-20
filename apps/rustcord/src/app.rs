@@ -1751,6 +1751,7 @@ impl RustCord {
         self.member_changed.clear();
         self.guild_profiles.clear();
         self.api_results.clear();
+        self.compose.command_picker = None;
         self.clear_onboarding();
         self.api_pending.clear();
         self.api_refreshing.clear();
@@ -2315,6 +2316,9 @@ impl RustCord {
                     // Asked again later, waiting longer each time (30 s up to 10 min).
                     let tries = if result.is_err() { self.settings_retry.map_or(0, |(_, n)| n) + 1 } else { 0 };
                     self.settings_retry = (tries > 0).then(|| (Instant::now() + Duration::from_secs(30 << tries.min(5).saturating_sub(1)).min(Duration::from_secs(600)), tries));
+                }
+                if tag.starts_with("apps:") || matches!(tag.as_str(), "us:connections" | "spotify:playlists") {
+                    self.compose.command_picker = None;
                 }
                 self.api_results.insert(tag, result);
                 if settings {
