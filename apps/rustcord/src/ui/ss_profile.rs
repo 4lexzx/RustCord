@@ -713,11 +713,11 @@ mod tests {
     #[test]
     fn missing_fields_and_explicit_nulls_are_distinct() {
         let mut draft = ProfileDraft::from_value(&json!({"name":null,"description":null,"visibility":null}));
-        let mut body = json!({"icon":null,"brand_color_primary":null,"traits":[],"game_application_ids":[]});
+        // Discord web reads a missing description as "" and sends it anyway.
+        let mut body = json!({"icon":null,"brand_color_primary":null,"description":"","traits":[],"game_application_ids":[]});
         assert_eq!(draft.body(&IconEdit::Keep), body);
         draft = ProfileDraft::from_value(&json!({"description":"text","custom_banner_hash":null}));
         draft.description.clear();
-        body["description"] = json!("");
         body["custom_banner"] = Value::Null;
         assert_eq!(draft.body(&IconEdit::Keep), body);
     }
