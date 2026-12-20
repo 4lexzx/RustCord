@@ -337,7 +337,7 @@ pub struct RustCord {
     pub embed_view: Option<crate::embed_view::EmbedView>,
     /// Where the last frame drew the playing embed's box (and the chat's
     /// visible area): the webview is moved there once that frame is shown.
-    pub pending_place: Option<(crate::embed_view::Key, egui::Rect, egui::Rect)>,
+    pub pending_place: Option<(crate::embed_view::Key, egui::Rect, egui::Rect, f32)>,
     /// A player the chat asked for; opened once its box has been laid out.
     pub embed_request: Option<EmbedRequest>,
     pub last_ack: Option<Instant>,
@@ -434,6 +434,8 @@ pub struct RustCord {
     pub thread_ui: crate::ui::thread::ThreadUi,
     /// Text and code attachments' previews (their first 50 KB).
     pub text_previews: crate::ui::text_preview::TextPreviews,
+    /// Spotify links' player pages, for their cards.
+    pub spotify_pages: crate::ui::spotify_card::SpotifyPages,
     /// Each channel's older threads for the Threads popout, this session.
     pub older_threads: HashMap<Id, crate::features::OlderThreads>,
     /// The forum channel that's open: its posts, filters and New Post form.
@@ -509,6 +511,9 @@ pub struct RustCord {
     /// one on screen.
     pub api_refreshing: HashSet<String>,
     pub profile_requested: HashSet<(Id, Option<Id>)>,
+    /// (user, server) whose member changed (GUILD_MEMBER_UPDATE) while their
+    /// server profile was being fetched: the answer's member is the older.
+    member_changed: HashSet<(Id, Id)>,
     /// User panel mic / headphone buttons.
     pub self_mute: bool,
     pub self_deaf: bool,
@@ -626,6 +631,9 @@ pub struct RustCord {
     pub spotify_at: Option<Instant>,
     /// The gateway session is new: what Spotify plays must be sent even if unchanged.
     pub spotify_fresh: bool,
+    /// What the backend was last told about "Listening to SoundCloud" (None:
+    /// to be told again, as after a new session).
+    pub soundcloud_sent: Option<bool>,
     /// First message of each message request.
     pub request_previews: HashMap<Id, Message>,
     pub add_friend_input: String,
@@ -987,6 +995,7 @@ impl RustCord {
             thread_panel: None,
             thread_ui: Default::default(),
             text_previews: Default::default(),
+            spotify_pages: Default::default(),
             older_threads: Default::default(),
             forum: Default::default(),
             markup_semibold: Default::default(),
@@ -1028,6 +1037,7 @@ impl RustCord {
             api_pending: HashSet::new(),
             api_refreshing: HashSet::new(),
             profile_requested: HashSet::new(),
+            member_changed: HashSet::new(),
             self_mute,
             self_deaf,
             custom_status_dialog: None,
@@ -1085,6 +1095,7 @@ impl RustCord {
             games: Default::default(),
             spotify_at: None,
             spotify_fresh: false,
+            soundcloud_sent: None,
             registry: HashMap::new(),
             registry_wanted: Default::default(),
             registry_asked: HashMap::new(),
@@ -1501,11 +1512,11 @@ impl RustCord {
                         u.check_now();
                     }
                 }
-                #[cfg(windows)]
+                #[cfg(any(windows, target_os = "linux"))]
                 TrayAction::ToggleMute => self.toggle_self_mute(),
-                #[cfg(windows)]
+                #[cfg(any(windows, target_os = "linux"))]
                 TrayAction::ToggleDeafen => self.toggle_self_deaf(),
-                #[cfg(windows)]
+                #[cfg(any(windows, target_os = "linux"))]
                 TrayAction::VoiceSettings => {
                     self.show_window(ctx);
                     self.settings_tab = SettingsTab::VoiceVideo;
@@ -1722,6 +1733,7 @@ impl RustCord {
         self.profiles.clear();
         self.profile_order.clear();
         self.profile_requested.clear();
+        self.member_changed.clear();
         self.guild_profiles.clear();
         self.api_results.clear();
         self.clear_onboarding();
@@ -2149,7 +2161,7 @@ impl RustCord {
                     let known = self.store.relationships.entry(user).or_insert_with(|| discord::model::Relationship { id: user, kind: 0, user_ignored: false, nickname: None, user: None, since: None });
                     known.user_ignored = on;
                     self.voice_warning_watch();
-                    let name = self.store.users.get(&user).map(|u| u.display_name().to_string()).unwrap_or_default();
+                    let name = self.store.users.get(&user).map(|u| crate::streamer::name(u).into_owned()).unwrap_or_default();
                     self.toast_success(crate::i18n::trf(if on { "{username} ignored" } else { "{username} unignored" }, &[("username", &name)]));
                 }
                 Err(e) => {
@@ -2302,10 +2314,23 @@ impl RustCord {
                 let status = if self.store.chosen_status.is_empty() { "online".to_string() } else { self.store.chosen_status.clone() };
                 self.set_status(&status, None);
             }
-            Event::Profile { user, guild, result } => {
+            Event::Profile { user, guild, mut result } => {
                 if Some(user) == self.store.me_id() {
                     if let Ok(p) = &result {
                         log::info!("profile: your theme colours {:06x?} (server profile: {})", p.theme_colors(), guild.is_some());
+                    }
+                }
+                if let (Some(g), Ok(p)) = (guild, &mut result) {
+                    if self.member_changed.remove(&(user, g)) {
+                        // The gateway's member is the newer one.
+                        if let (Some(m), Some(info)) = (p.guild_member.as_mut(), self.store.members.get(&(g, user))) {
+                            (m.nick, m.roles, m.display_name_styles) = (info.nick.clone(), info.roles.clone(), info.styles.clone());
+                        }
+                    } else if let Some(member) = &p.guild_member {
+                        self.store.remember_profile_member(g, user, member);
+                    } else {
+                        // Not (or no longer) in the server: no roles of theirs kept.
+                        self.store.members.remove(&(g, user));
                     }
                 }
                 if self.profiles.insert((user, guild), result).is_none() {
@@ -2337,6 +2362,7 @@ impl RustCord {
                 }
             }
             Event::TextPreview { url, result } => self.text_preview_finished(url, result),
+            Event::SpotifyPage { src, result } => self.spotify_page_finished(src, result),
             // (A theme switched away from while it loaded is dropped.)
             Event::Theme { source, .. } if self.rencord.theme.source.as_deref() != Some(source.as_str()) => {}
             Event::Theme { source, result, failed } => match result {
@@ -2472,6 +2498,7 @@ impl RustCord {
                 // (A new session starts with a bare presence: Spotify is told again.)
                 self.spotify_fresh = true;
                 self.spotify_at = None;
+                self.soundcloud_sent = None;
                 self.sync_rpc_presence();
                 let still_exists = self.current_channel.is_some_and(|c| self.store.channels.contains_key(&c));
                 if crate::diagnostics::dev_var("RUSTCORD_DEV_VIEW").as_deref() == Ok("home") && self.current_channel.is_none() {
@@ -2620,9 +2647,35 @@ impl RustCord {
             "GUILD_MEMBER_UPDATE" => {
                 if let Some(g) = Id::from_value(&d["guild_id"]) {
                     self.store.remember_member(g, &d);
+                    // A profile fetched before keeps the member as it was then:
+                    // roles given or taken since (by a bot, another moderator,
+                    // Server Settings) showed only after a role change from
+                    // the profile itself fetched it again.
+                    if let Some(user) = Id::from_value(&d["user"]["id"]) {
+                        match self.profiles.get_mut(&(user, Some(g))) {
+                            Some(Ok(p)) => {
+                                p.guild_member = match &p.guild_member {
+                                    Some(old) => Some(old.updated(&d)),
+                                    None => discord::model::ProfileMember::deserialize(&d).ok(),
+                                };
+                            }
+                            Some(Err(_)) => {}
+                            None if self.profile_requested.contains(&(user, Some(g))) => drop(self.member_changed.insert((user, g))),
+                            None => {}
+                        }
+                    }
                 }
                 self.store.member_update(&d);
                 self.thread_roster_member_changed(&d);
+            }
+            // Someone left (or was removed from) a server: their roles there go.
+            "GUILD_MEMBER_REMOVE" => {
+                if let (Some(g), Some(user)) = (Id::from_value(&d["guild_id"]), Id::from_value(&d["user"]["id"])) {
+                    self.store.members.remove(&(g, user));
+                    if let Some(Ok(p)) = self.profiles.get_mut(&(user, Some(g))) {
+                        p.guild_member = None;
+                    }
+                }
             }
             "GUILD_MEMBERS_CHUNK" => {
                 if let Some(g) = Id::from_value(&d["guild_id"]) {
@@ -2682,7 +2735,7 @@ impl RustCord {
                 } else {
                     msg.content.clone()
                 };
-                let alert = (self.store.should_alert(&msg) && !ephemeral).then(|| (msg.guild_id, self.store.nick_in(None, Some(channel), author).unwrap_or_else(|| msg.display_name().to_string()), text, msg.author.avatar_or_default(128)));
+                let alert = (self.store.should_alert(&msg) && !ephemeral).then(|| (msg.guild_id, self.store.nick_in(None, Some(channel), author).unwrap_or_else(|| crate::streamer::author(&msg).into_owned()), text, msg.author.avatar_or_default(128)));
                 if let Some(c) = self.store.channels.get_mut(&channel).filter(|_| !ephemeral) {
                     c.last_message_id = Some(msg.id);
                 }
@@ -3232,7 +3285,7 @@ impl RustCord {
                 let people: Vec<Id> = self.store.channels[&ch].recipients.iter().map(|u| u.id).collect();
                 self.store.voice.insert(ch, vec![people[0]]);
                 self.store.voice_flags.entry((ch, people[0])).or_default().streaming = true;
-                self.calls.insert(ch, crate::voice_call::DmCall { ringing: vec![people[1]] });
+                self.calls.insert(ch, crate::voice_call::DmCall { ringing: vec![people[1]], region: None });
             }
             self.current_guild = None;
             self.select_channel(group);
@@ -4414,7 +4467,7 @@ impl RustCord {
         // them with "@" off.
         let mine = Some(m.author.id) == self.store.me_id();
         let author_id = m.author.id;
-        let author = self.store.nick_in(None, Some(channel), author_id).unwrap_or_else(|| m.display_name().to_string());
+        let author = self.store.nick_in(None, Some(channel), author_id).unwrap_or_else(|| crate::streamer::author(m).into_owned());
         let mention = !mine && !self.ctx.input(|i| i.modifiers.shift) && self.rencord.reply_mention(channel, author_id);
         self.reply = Some(ReplyTarget { channel, msg, author, mention });
         self.ctx.memory_mut(|mem| mem.request_focus(egui::Id::new(("composer", channel.0))));
@@ -4938,7 +4991,7 @@ impl RustCord {
     /// the call you're in, else whether anything is unread. Handed to the
     /// tray only when that changes; its few icons are made once.
     fn update_tray(&mut self) {
-        if !cfg!(windows) {
+        if !cfg!(any(windows, target_os = "linux")) {
             return;
         }
         let call = self.voice.as_ref().filter(|v| v.connected).map(|_| {
@@ -5590,6 +5643,8 @@ pub struct PlayerPlace {
     pub clip: egui::Rect,
     /// Nothing (a menu, a dialog, the image viewer) is drawn over it.
     pub on_top: bool,
+    /// The box's corner radius (the player gets the same corners).
+    pub rounding: f32,
     pub pass: u64,
 }
 
@@ -5691,17 +5746,17 @@ impl RustCord {
             }
             let key = v.playing.map(|(k, _)| k);
             let want = match place.filter(|p| Some(p.key) == key) {
-                Some(_) if v.fullscreen => Some((ctx.screen_rect(), ctx.screen_rect())),
-                Some(p) if p.on_top && EmbedView::in_view(p.rect, p.clip) => Some((p.rect, p.clip)),
+                Some(_) if v.fullscreen => Some((ctx.screen_rect(), ctx.screen_rect(), 0.0)),
+                Some(p) if p.on_top && EmbedView::in_view(p.rect, p.clip) => Some((p.rect, p.clip, p.rounding)),
                 _ => None,
             };
             match (want, key) {
                 // Not moved here: this frame isn't on screen yet, and the
                 // webview (a window of its own) would run ahead of the chat
                 // while scrolling. `update` moves it first thing next frame.
-                (Some((rect, clip)), Some(key)) => {
-                    if v.misplaced(rect, clip, ppp) {
-                        self.pending_place = Some((key, rect, clip));
+                (Some((rect, clip, rounding)), Some(key)) => {
+                    if v.misplaced(rect, clip, ppp, ctx.zoom_factor(), rounding) {
+                        self.pending_place = Some((key, rect, clip, rounding));
                         ctx.request_repaint();
                     }
                 }
@@ -5736,6 +5791,7 @@ impl eframe::App for RustCord {
             raw.focused = true;
         }
         dev_input(ctx, raw);
+        crate::ui::scroll::note_input(ctx, raw);
         self.autoscroll.filter(ctx, raw, !crate::hotkey::is_push_to_talk(crate::hotkey::MIDDLE_BUTTON));
     }
 
@@ -5799,9 +5855,9 @@ impl eframe::App for RustCord {
         }
         // The provider player goes where the previous frame drew its box, now
         // that this frame is on screen (see `manage_players`).
-        if let Some((key, rect, clip)) = self.pending_place.take() {
+        if let Some((key, rect, clip, rounding)) = self.pending_place.take() {
             if let Some(v) = self.embed_view.as_mut().filter(|v| v.playing.is_some_and(|(k, _)| k == key)) {
-                v.place(rect, clip, ctx.pixels_per_point());
+                v.place(rect, clip, ctx.pixels_per_point(), ctx.zoom_factor(), rounding);
             }
         }
         #[cfg(target_os = "linux")]
@@ -5819,14 +5875,29 @@ impl eframe::App for RustCord {
             }
         }
         self.tray_actions(ctx);
-        // Toggle Mute / Toggle Deafen keybinds pressed (in any app).
-        let (mute, deafen) = crate::hotkey::take_toggles();
-        if (mute || deafen) && self.screen == Screen::Main && !self.recording_toggle_key() {
-            if mute {
+        // Custom Keybinds' toggles pressed (in any app).
+        let pressed = crate::hotkey::take_toggles();
+        if pressed.any() && self.screen == Screen::Main && !self.recording_toggle_key() {
+            use crate::hotkey::Toggle;
+            if pressed.has(Toggle::Mute) {
                 self.toggle_self_mute();
             }
-            if deafen {
+            if pressed.has(Toggle::Deafen) {
                 self.toggle_self_deaf();
+            }
+            if pressed.has(Toggle::ScreenShare) {
+                self.toggle_screen_share_key();
+            }
+            if pressed.has(Toggle::StreamerMode) {
+                self.prefs.streamer_mode = !self.prefs.streamer_mode;
+                self.save_prefs();
+            }
+        }
+        // Discord's PTT Activate / PTT Deactivate, while you're in a call and
+        // not muted (as its useSound does).
+        for on in crate::hotkey::take_push_to_talk_changes() {
+            if self.voice.is_some() && !self.self_mute && !self.self_deaf {
+                self.voice_cue(if on { crate::audio::Cue::PttStart } else { crate::audio::Cue::PttStop });
             }
         }
         self.close_to_tray(ctx);
@@ -5896,9 +5967,10 @@ impl eframe::App for RustCord {
         if !wanted.is_empty() {
             self.backend.send(Command::FetchApps(wanted));
         }
-        // Profiles hovered this frame: fetch ahead of the click.
-        let hovered: Vec<(Id, Option<Id>)> = self.profiles_wanted.borrow_mut().drain(..).collect();
-        for (user, guild) in hovered {
+        // Profiles pressed on this frame (fetched ahead of the click, as
+        // Discord does) or that a view shows (a DM's header, a small call).
+        let wanted: Vec<(Id, Option<Id>)> = self.profiles_wanted.borrow_mut().drain(..).collect();
+        for (user, guild) in wanted {
             self.want_profile(user, guild);
         }
         self.listen_along_tick();
@@ -5906,6 +5978,7 @@ impl eframe::App for RustCord {
         self.last_call_tick();
         self.camera_tick();
         self.spotify_tick();
+        self.soundcloud_tick();
         self.rpc_tick();
         self.games_tick();
         self.spotify_panel_tick(ctx);
