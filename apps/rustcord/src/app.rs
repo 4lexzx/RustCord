@@ -5031,35 +5031,44 @@ impl RustCord {
     /// away when it changes (no restart), again when the colours turn light
     /// or dark (the backdrop's tint follows them) or it is asked to stay
     /// see-through while another window is active.
-    fn sync_backdrop(&mut self) {
-        let asked = (self.prefs.ui_theme.see_through(), !self.theme.light, self.prefs.glass_unfocused);
+    fn sync_backdrop(&mut self, ctx: &egui::Context) {
         if self.hwnd == 0 {
             return;
         }
+        let asked = (self.prefs.ui_theme.see_through(), !self.theme.light, self.prefs.glass_unfocused);
+        if self.backdrop_asked != Some(asked) {
+            self.backdrop_asked = Some(asked);
+            let on = crate::backdrop::set(self.hwnd, asked.0, asked.1, asked.2);
+            match (asked.0, on) {
+                (true, true) if asked.2 => log::info!("see-through window: on, asked to stay see-through while unfocused"),
+                (true, true) => log::info!("see-through window: on (Windows Acrylic)"),
+                (true, false) => log::info!("see-through window: not available on this system, panels stay opaque"),
+                _ => {}
+            }
+            if on != self.see_through {
+                // No longer see-through: the menu (and its buttons) is back.
+                if !on {
+                    crate::backdrop::window_menu(self.hwnd, true);
+                }
+                self.see_through = on;
+                crate::style::set_see_through_text(on);
+                self.apply_theme();
+            }
+        }
         // Windows' own window buttons would show through RustCord's title
-        // bar (see `backdrop::window_menu`). With Windows' title bar they are
-        // the buttons, and winit gives the menu back when it switches to it.
+        // bar (see `backdrop::window_menu`), from the frame it turns
+        // see-through. With Windows' title bar they are the buttons, and
+        // winit gives the menu back when it switches to it.
         if self.see_through && !self.native_frame {
-            crate::backdrop::window_menu(self.hwnd, false);
-        }
-        if self.backdrop_asked == Some(asked) {
-            return;
-        }
-        self.backdrop_asked = Some(asked);
-        let on = crate::backdrop::set(self.hwnd, asked.0, asked.1, asked.2);
-        if !on && self.see_through {
-            crate::backdrop::window_menu(self.hwnd, true);
-        }
-        match (asked.0, on) {
-            (true, true) if asked.2 => log::info!("see-through window: on, asked to stay see-through while unfocused"),
-            (true, true) => log::info!("see-through window: on (Windows Acrylic)"),
-            (true, false) => log::info!("see-through window: not available on this system, panels stay opaque"),
-            _ => {}
-        }
-        if on != self.see_through {
-            self.see_through = on;
-            crate::style::set_see_through_text(on);
-            self.apply_theme();
+            // (Kept while the window menu shows: checked again soon.)
+            if !crate::backdrop::window_menu(self.hwnd, false) {
+                ctx.request_repaint_after(Duration::from_millis(100));
+            }
+            // Alt+Space opens the window menu, as on any window.
+            if ctx.input(|i| i.modifiers.alt && !i.modifiers.ctrl && i.key_pressed(egui::Key::Space)) {
+                crate::backdrop::open_window_menu(self.hwnd);
+                ctx.request_repaint_after(Duration::from_millis(100));
+            }
         }
     }
 
@@ -5961,7 +5970,7 @@ impl eframe::App for RustCord {
             Screen::Main => self.main_ui(ctx),
         }
         self.check_window_frame(ctx);
-        self.sync_backdrop();
+        self.sync_backdrop(ctx);
         // Games the profile cards drew but RustCord doesn't know yet.
         let wanted: Vec<Id> = self.apps_wanted.borrow_mut().drain().filter(|id| self.apps_requested.insert(*id)).collect();
         if !wanted.is_empty() {
