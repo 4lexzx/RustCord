@@ -4706,6 +4706,7 @@
   "{username} unblocked": "{username} užblokavimas panaikintas",
   "{username} unignored": "{username} nebeignoruojamas (-a)",
   "{user} timed out": "{user} laikinai nutildytas (-a)",
+  "{user} used {command}": "{user} panaudojo {command}",
   "{watched} / {needed}  ·  Picture only, no sound yet": "{watched} / {needed}  ·  Tik vaizdas, garso dar nėra",
   "{who} added someone to the group.": "{who} pridėjo ką nors į grupę.",
   "{who} boosted the server! 🚀": "{who} sustiprino serverį! 🚀",

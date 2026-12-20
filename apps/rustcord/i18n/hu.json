@@ -4706,6 +4706,7 @@
   "{username} unblocked": "{username} letiltása visszavonva",
   "{username} unignored": "{username} mellőzése visszavonva",
   "{user} timed out": "{user} felfüggesztve",
+  "{user} used {command}": "{user} ezt használta: {command}",
   "{watched} / {needed}  ·  Picture only, no sound yet": "{watched} / {needed}  ·  Csak kép, hang még nincs",
   "{who} added someone to the group.": "{who} hozzáadott valakit a csoporthoz.",
   "{who} boosted the server! 🚀": "{who} gyorsította a szervert! 🚀",

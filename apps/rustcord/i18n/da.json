@@ -4663,6 +4663,7 @@
   "{username} unblocked": "Fjernede blokering af {username}",
   "{username} unignored": "Fjernede ignorering af {username}",
   "{user} timed out": "{user} Timed Out",
+  "{user} used {command}": "{user} brugte {command}",
   "{watched} / {needed}  ·  Picture only, no sound yet": "{watched} / {needed}  ·  Kun billede, endnu ingen lyd",
   "{who} added someone to the group.": "{who} tilføjede nogen til gruppen.",
   "{who} boosted the server! 🚀": "{who} boostede serveren! 🚀",

@@ -4701,6 +4701,7 @@
   "{username} unblocked": "Đã hủy chặn {username}",
   "{username} unignored": "Đã hủy bỏ qua cho {username}",
   "{user} timed out": "{user} bị hạn chế",
+  "{user} used {command}": "{user} đã dùng {command}",
   "{watched} / {needed}  ·  Picture only, no sound yet": "{watched} / {needed}  ·  Chỉ có hình, chưa có tiếng",
   "{who} added someone to the group.": "{who} đã thêm ai đó vào nhóm.",
   "{who} boosted the server! 🚀": "{who} đã nâng cấp máy chủ! 🚀",

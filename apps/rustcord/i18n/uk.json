@@ -4714,6 +4714,7 @@
   "{username} unblocked": "{username} розблоковано",
   "{username} unignored": "{username} не ігнорується",
   "{user} timed out": "{user} у тимчасовому блоці",
+  "{user} used {command}": "{user} використовує {command}",
   "{watched} / {needed}  ·  Picture only, no sound yet": "{watched} / {needed}  ·  Поки лише зображення, без звуку",
   "{who} added someone to the group.": "{who} додав кого-небудь до групи.",
   "{who} boosted the server! 🚀": "{who} прискорив сервер! 🚀",

@@ -4509,6 +4509,7 @@
   "{username} unblocked": "Blokir {username} dibuka",
   "{username} unignored": "{username} tidak lagi diabaikan",
   "{user} timed out": "{user} di-timeout",
+  "{user} used {command}": "{user} menggunakan {command}",
   "{watched} / {needed}  ·  Picture only, no sound yet": "{watched} / {needed}  ·  Hanya gambar, belum ada suara",
   "{who} added someone to the group.": "{who} menambahkan seseorang ke grup.",
   "{who} boosted the server! 🚀": "{who} mem-boost server! 🚀",

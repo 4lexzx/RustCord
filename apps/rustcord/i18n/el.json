@@ -4699,6 +4699,7 @@
   "{username} unblocked": "ο αποκλεισμός του χρήστη {username} καταργήθηκε",
   "{username} unignored": "Κατάργηση αγνόησης χρήστη {username}",
   "{user} timed out": "{user} σε διάλειμμα",
+  "{user} used {command}": "{user} χρησιμοποίησε {command}",
   "{watched} / {needed}  ·  Picture only, no sound yet": "{watched} / {needed}  ·  Μόνο εικόνα, χωρίς ήχο ακόμη",
   "{who} added someone to the group.": "Ο χρήστης {who} πρόσθεσε κάποιον στην ομάδα.",
   "{who} boosted the server! 🚀": "Ο χρήστης {who} ενίσχυσε τον διακομιστή! 🚀",

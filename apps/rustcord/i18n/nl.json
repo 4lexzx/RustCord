@@ -4653,6 +4653,7 @@
   "{username} unblocked": "{username} gedeblokkeerd",
   "{username} unignored": "Negeren van {username} ongedaan gemaakt",
   "{user} timed out": "{user} heeft een time-out",
+  "{user} used {command}": "{user} gebruikte {command}",
   "{watched} / {needed}  ·  Picture only, no sound yet": "{watched} / {needed}  ·  Alleen beeld, nog geen geluid",
   "{who} added someone to the group.": "{who} heeft iemand aan de groep toegevoegd.",
   "{who} boosted the server! 🚀": "{who} heeft de server geboost! 🚀",

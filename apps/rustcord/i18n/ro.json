@@ -4675,6 +4675,7 @@
   "{username} unblocked": "{username} deblocat(ă)",
   "{username} unignored": "{username} nu mai este ignorat(ă)",
   "{user} timed out": "Utilizatorul {user} a fost pus pe pauză",
+  "{user} used {command}": "{user} a folosit {command}",
   "{watched} / {needed}  ·  Picture only, no sound yet": "{watched} / {needed}  ·  Doar imagine, fără sunet deocamdată",
   "{who} added someone to the group.": "{who} a adăugat pe cineva în grup.",
   "{who} boosted the server! 🚀": "{who} a dat Boost serverului! 🚀",

@@ -4682,6 +4682,7 @@
   "{username} unblocked": "Blokkering av {username} fjernet",
   "{username} unignored": "{username} ikke ignorert",
   "{user} timed out": "{user} har timeout",
+  "{user} used {command}": "{user} brukte {command}",
   "{watched} / {needed}  ·  Picture only, no sound yet": "{watched} / {needed}  ·  Kun bilde, ingen lyd ennå",
   "{who} added someone to the group.": "{who} la til noen i gruppen.",
   "{who} boosted the server! 🚀": "{who} boostet serveren! 🚀",

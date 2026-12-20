@@ -4710,6 +4710,7 @@
   "{username} unblocked": "{username} को अनब्लॉक किया गया",
   "{username} unignored": "{username} को अनइग्नोर किया गया",
   "{user} timed out": "{user} टाइमआउट किया गया",
+  "{user} used {command}": "{user} ने {command} का उपयोग किया",
   "{watched} / {needed}  ·  Picture only, no sound yet": "{watched} / {needed}  ·  सिर्फ़ तस्वीर, अभी आवाज़ नहीं",
   "{who} added someone to the group.": "{who} ने ग्रुप में किसी को जोड़ा.",
   "{who} boosted the server! 🚀": "{who} ने सर्वर को बूस्ट किया! 🚀",

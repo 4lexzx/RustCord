@@ -4701,6 +4701,7 @@
   "{username} unblocked": "{username} adlı kullanıcının engelli kaldırıldı",
   "{username} unignored": "{username} adlı kullanıcının yok sayılmasını geri aldın",
   "{user} timed out": "{user} Zamanaşımında",
+  "{user} used {command}": "{user}, {command} komutunu kullandı",
   "{watched} / {needed}  ·  Picture only, no sound yet": "{watched} / {needed}  ·  Yalnızca görüntü, henüz ses yok",
   "{who} added someone to the group.": "{who} gruba birini ekledi.",
   "{who} boosted the server! 🚀": "{who} sunucuya takviye yaptı! 🚀",
