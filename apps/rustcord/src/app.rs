@@ -2534,7 +2534,8 @@ impl RustCord {
             "GUILD_STICKERS_UPDATE" => self.store.guild_stickers_update(&d),
             // A command or button you used got no answer in time.
             "INTERACTION_FAILURE" => {
-                if !self.interaction_done(d["nonce"].as_str().unwrap_or(""), false) {
+                let nonce = d["nonce"].as_str().unwrap_or("");
+                if !self.autocomplete_failed(Some(nonce)) && !self.interaction_done(nonce, false) {
                     self.toast(crate::i18n::tr("The application did not respond."), true);
                 }
             }
@@ -2542,6 +2543,8 @@ impl RustCord {
                 self.interaction_done(d["nonce"].as_str().unwrap_or(""), true);
             }
             "INTERACTION_CREATE" => log::debug!("interaction accepted"),
+            // An app's suggestions for the option being filled in.
+            "APPLICATION_COMMAND_AUTOCOMPLETE_RESPONSE" => self.autocomplete_answered(&d),
             // An app answered a button or command with a form to fill in.
             "INTERACTION_MODAL_CREATE" => self.open_bot_modal(&d),
             "MESSAGE_POLL_VOTE_ADD" => self.store.poll_vote_event(true, &d),

@@ -466,7 +466,7 @@ fn composer_atoms(text: &str, picked: &[crate::features::PickedMention]) -> Vec<
 
 /// A pill's colours: its role colour (`color`, 0 for none) on a tint of it,
 /// else Discord's mention blue on the accent, as [`role_chip`] draws them.
-fn pill_colors(t: &crate::style::Theme, color: u32) -> (Color32, Color32) {
+pub(super) fn pill_colors(t: &crate::style::Theme, color: u32) -> (Color32, Color32) {
     let a = |c: Color32, alpha: f32| crate::style::rgba(c.r(), c.g(), c.b(), (alpha * 255.0).round() as u8);
     if color != 0 {
         let c = Color32::from_rgb((color >> 16) as u8, (color >> 8) as u8, color as u8);
@@ -6202,14 +6202,16 @@ impl RustCord {
         if std::mem::take(&mut self.compose.focus_composer) {
             ui.memory_mut(|m| m.request_focus(id));
         }
-        let focused = self.compose.upload_edit.is_none() && self.compose.remove_attachment.is_none() && ui.memory(|m| m.has_focus(id));
+        // (While a command is filled in, its pills have the keyboard: see slash.rs.)
+        let commanding = self.compose.command.as_ref().is_some_and(|d| d.channel == ch);
+        let focused = self.compose.upload_edit.is_none() && self.compose.remove_attachment.is_none() && !commanding && ui.memory(|m| m.has_focus(id));
         // VoiceMessages: while its button is held, the keyboard leaves the draft alone.
         let recording = self.voice_message_frame(ui, ch);
         let focused = focused && !recording;
         // While the command list is up, arrows move in it and Enter/Tab pick.
         let listing = {
             let d = self.drafts.get(&ch).map(String::as_str).unwrap_or("");
-            d.starts_with('/') && self.slash_listing(d) && self.compose.command.is_none() && self.compose.apps_dismissed.as_ref().map_or(true, |(c, x)| *c != ch || x != d)
+            d.starts_with('/') && self.slash_listing(ch, d) && self.compose.command.is_none() && self.compose.apps_dismissed.as_ref().map_or(true, |(c, x)| *c != ch || x != d)
         };
         if focused && listing {
             ui.input_mut(|i| {
@@ -6355,6 +6357,7 @@ impl RustCord {
         let mut misspelled: Vec<std::ops::Range<usize>> = Vec::new();
         let mut clicked_word: Option<std::ops::Range<usize>> = None;
         let mut apps = false;
+        let mut command_send = false;
         // Discord: 56 px inside a 1 px border, 8 px corners; over a client theme
         // the gradient with its 50 % black overlay (like the user panel).
         let themed = t.layered();
@@ -6362,7 +6365,7 @@ impl RustCord {
         let resp = Frame::none()
             .fill(if themed { Color32::TRANSPARENT } else { t.input_bg })
             .stroke(Stroke::new(1.0_f32, t.border_subtle))
-            .rounding(if replying { Rounding { nw: 0.0, ne: 0.0, sw: 8.0, se: 8.0 } } else { Rounding::same(8.0) })
+            .rounding(if replying || commanding { Rounding { nw: 0.0, ne: 0.0, sw: 8.0, se: 8.0 } } else { Rounding::same(8.0) })
             .inner_margin(Margin { left: 1.0, right: 1.0, top: 1.0, bottom: 1.0 })
             .show(ui, |ui| {
                 // Pending uploads tray.
@@ -6395,6 +6398,13 @@ impl RustCord {
                 let condensed = ui.available_width() + 2.0 <= 450.0;
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 0.0;
+                    // A slash command being filled in takes the row (slash.rs).
+                    if let Some(row) = self.command_composer(ui, ch) {
+                        emoji_at = row.emoji_at;
+                        expr_buttons = row.emoji_button;
+                        command_send = row.send;
+                        return row.edit;
+                    }
                     // "+" upload button: a plain 20 px plus in a 32 px button, 12 px in.
                     ui.add_space(11.0);
                     let (row, b) = ui.allocate_exact_size(vec2(32.0, 56.0), Sense::click());
@@ -6692,7 +6702,7 @@ impl RustCord {
             }
         }
         let send = send || send_clicked;
-        if send && self.compose.command.as_ref().is_some_and(|d| d.channel == ch) {
+        if command_send {
             self.submit_command(ch);
         } else if send {
             let text = draft.trim().to_string();
