@@ -4393,9 +4393,14 @@ impl RustCord {
 
     /// The author's roles here: as they are now, else as the message has them.
     fn author_roles(&self, m: &Message) -> Vec<Id> {
+        self.author_role_ids(m).to_vec()
+    }
+
+    /// [`Self::author_roles`], borrowed (for what runs every frame).
+    fn author_role_ids<'a>(&'a self, m: &'a Message) -> &'a [Id] {
         match self.live_member(m) {
-            Some(info) => info.roles.clone(),
-            None => m.member.as_ref().map(|mem| mem.roles.clone()).unwrap_or_default(),
+            Some(info) => &info.roles,
+            None => m.member.as_ref().map_or(&[], |mem| mem.roles.as_slice()),
         }
     }
 
@@ -4499,7 +4504,7 @@ impl RustCord {
     /// StaffTag crown.
     fn role_dot(&self, ui: &mut Ui, m: &Message) {
         if self.rencord.enabled(rencord::plugins::staff_tag::ID).is_some() {
-            if let Some((tag, color)) = self.staff_tag(self.guild_of(m), Some(m.channel_id), m.author.id, &self.author_roles(m)) {
+            if let Some((tag, color)) = self.staff_tag(self.guild_of(m), Some(m.channel_id), m.author.id, self.author_role_ids(m)) {
                 ui.add(Label::new(RichText::new(icon::CROWN).font(icon_font(14.0)).color(color)).selectable(false)).on_hover_text(tag);
             }
         }
