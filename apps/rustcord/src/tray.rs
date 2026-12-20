@@ -471,8 +471,13 @@ mod linux {
     /// Clicks waiting for the app to open them.
     static CLICKS: OnceLock<Mutex<VecDeque<TrayAction>>> = OnceLock::new();
 
-    /// The click listener runs once, with the first notification.
-    static LISTENING: OnceLock<()> = OnceLock::new();
+    /// The click listener runs from the first notification on (and starts
+    /// again with the next one if the bus dropped it).
+    static LISTENING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+    /// Notifications remembered at most: daemons that never say one closed
+    /// don't make the lists grow for the app's whole life.
+    const MAX_SHOWN: usize = 64;
 
     fn shown() -> &'static Mutex<HashMap<u32, Option<NotificationTarget>>> {
         SHOWN.get_or_init(Default::default)
@@ -504,40 +509,36 @@ mod linux {
             return;
         };
         runtime.spawn(async move {
-            // The sender's picture, when the daemon can read it as a local file.
+            // The sender's picture, as pixels: nothing is written to disk.
             let avatar = match avatar {
-                Some(url) => tokio::task::spawn_blocking(move || avatar_file(&url)).await.ok().flatten(),
+                Some(url) => tokio::task::spawn_blocking(move || avatar_pixels(&url)).await.ok().flatten(),
                 None => None,
             };
-            if let Err(e) = post(&title, &text, target, avatar.as_deref()).await {
+            if let Err(e) = post(&title, &text, target, avatar).await {
                 log::warn!("notification: {e}");
             }
         });
     }
 
-    /// The sender's avatar as a local picture (`image-path` hint): the bytes
-    /// RustCord's image cache already holds, or a short download, written once
-    /// per address under the cache folder. The daemon reads the file itself.
-    fn avatar_file(url: &str) -> Option<String> {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(1200);
-        let bytes = crate::net_images::fetch_uncached(url, deadline, &|| false)?;
-        let dir = crate::paths::cache_dir()?.join("notify-avatars");
-        std::fs::create_dir_all(&dir).ok()?;
-        // FNV-1a, as the image cache names its files.
-        let mut h: u64 = 0xcbf29ce484222325;
-        for b in url.bytes() {
-            h ^= b as u64;
-            h = h.wrapping_mul(0x100000001b3);
-        }
-        let path = dir.join(format!("{h:016x}.png"));
-        if std::fs::read(&path).is_ok_and(|old| old == bytes.as_ref()) {
-            return Some(format!("file://{}", path.display()));
-        }
-        std::fs::write(&path, bytes.as_ref()).ok()?;
-        Some(format!("file://{}", path.display()))
+    /// A picture for the `image-data` hint: RGBA rows, `width` × `height`.
+    struct Pixels {
+        width: i32,
+        height: i32,
+        rgba: Vec<u8>,
     }
 
-    async fn post(title: &str, text: &str, target: Option<NotificationTarget>, avatar: Option<&str>) -> zbus::Result<()> {
+    /// The sender's avatar, downloaded (briefly: the notification doesn't
+    /// wait long), decoded within RustCord's picture limits and shrunk to
+    /// 96 px, about 36 KB on the bus.
+    fn avatar_pixels(url: &str) -> Option<Pixels> {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(1200);
+        let bytes = crate::net_images::fetch_uncached(url, deadline, &|| false)?;
+        let picture = crate::net_images::decode_limited(&bytes).ok()?.thumbnail(96, 96).to_rgba8();
+        let (width, height) = picture.dimensions();
+        Some(Pixels { width: width as i32, height: height as i32, rgba: picture.into_raw() })
+    }
+
+    async fn post(title: &str, text: &str, target: Option<NotificationTarget>, avatar: Option<Pixels>) -> zbus::Result<()> {
         let connection = connection().await?;
         let mut hints = std::collections::HashMap::new();
         // No sound of its own: RustCord plays its. (No "desktop-entry" either:
@@ -546,9 +547,10 @@ mod linux {
         // running. KDE bug 509169, fixed upstream after 6.8.4.)
         hints.insert("suppress-sound", zbus::zvariant::Value::from(true));
         // The sender's avatar as the notification's picture (what Discord's
-        // own Linux notifications show): a file the daemon reads.
-        if let Some(path) = avatar {
-            hints.insert("image-path", zbus::zvariant::Value::from(path));
+        // own Linux notifications show): (width, height, row stride, alpha,
+        // bits per sample, channels, bytes), as the spec lays it out.
+        if let Some(p) = avatar {
+            hints.insert("image-data", zbus::zvariant::Value::from((p.width, p.height, p.width * 4, true, 8i32, 4i32, p.rgba)));
         }
         // A click runs the default action, which opens the conversation.
         let open = crate::i18n::tr("Open");
@@ -575,6 +577,11 @@ mod linux {
                 shown.remove(&replaces);
             }
             shown.insert(id, target);
+            // (Daemon ids count up: the smallest is the oldest.)
+            while shown.len() > MAX_SHOWN {
+                let Some(&oldest) = shown.keys().min() else { break };
+                shown.remove(&oldest);
+            }
         }
         if let Some(key) = key {
             if let Ok(mut map) = replacements().lock() {
@@ -582,6 +589,11 @@ mod linux {
                     map.retain(|_, value| *value != replaces);
                 }
                 map.insert(key, id);
+                if map.len() > MAX_SHOWN {
+                    if let Ok(shown) = shown().lock() {
+                        map.retain(|_, value| shown.contains_key(value));
+                    }
+                }
             }
         }
         listen();
@@ -631,17 +643,18 @@ mod linux {
         let Some(ctx) = CTX.get() else {
             return;
         };
-        if LISTENING.set(()).is_err() {
-            return;
-        }
         let Some(runtime) = RUNTIME.get() else {
             return;
         };
+        if LISTENING.swap(true, std::sync::atomic::Ordering::AcqRel) {
+            return;
+        }
         let ctx = ctx.clone();
         runtime.spawn(async move {
             if let Err(e) = watch_clicks(&ctx).await {
                 log::warn!("notification clicks: {e}");
             }
+            LISTENING.store(false, std::sync::atomic::Ordering::Release);
         });
     }
 
