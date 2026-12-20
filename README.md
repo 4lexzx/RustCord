@@ -578,6 +578,7 @@ native hooks at the same points instead, and popular plugins are ported to them 
 | ReplyTimestamp | ReplyTimestamp | When the message someone replied to was sent, in the line above the reply. |
 | ServerListIndicators | ServerListIndicators | How many friends are online, or how many servers you're in, under Home. |
 | ShowTimeoutDuration | ShowTimeoutDuration | A clock beside the name of someone in a timeout, with how long it still lasts. |
+| VoiceChatDoubleClick | VoiceChatDoubleClick | Voice channels in the channel list are joined with a double click, so a stray click doesn't connect you. |
 
 Plugins are switched on and configured in **⚙ → Rencord Plugins**, which has a search box.
 MessageLogger and ClearURLs start on; the rest start off. A plugin that crashes is turned off
