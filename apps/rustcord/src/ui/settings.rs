@@ -2596,7 +2596,14 @@ impl RustCord {
         if ready {
             self.discord_toggle(ui, t, "convert_emoticons", "Automatically convert emoticons in your messages to emojis", "For example, when you type :) Discord will convert it to 🙂", false, true);
         }
-        if let Some(v) = toggle_row(ui, t, "Spellcheck", "Underline misspelled words as you type; right-click one for corrections. Uses your Windows dictionaries.", self.prefs.spellcheck) {
+        let spell_note = if cfg!(target_os = "linux") {
+            "Underline misspelled words as you type; right-click one for corrections. Uses your system's Hunspell dictionaries."
+        } else if cfg!(target_os = "macos") {
+            "Underline misspelled words as you type; right-click one for corrections. Uses your Mac's dictionaries."
+        } else {
+            "Underline misspelled words as you type; right-click one for corrections. Uses your Windows dictionaries."
+        };
+        if let Some(v) = toggle_row(ui, t, "Spellcheck", spell_note, self.prefs.spellcheck) {
             self.prefs.spellcheck = v;
             self.save_prefs();
         }
