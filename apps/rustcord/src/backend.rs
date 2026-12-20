@@ -526,6 +526,9 @@ impl Backend {
                     .enable_all()
                     .build()
                     .expect("tokio runtime");
+                // Desktop notifications ride on this runtime (src/tray.rs).
+                #[cfg(target_os = "linux")]
+                crate::tray::set_notify_runtime(rt.handle().clone());
                 rt.block_on(async move {
                     #[cfg(target_os = "linux")]
                     tokio::spawn(crate::tray::watch_appearance(emitter.clone()));
