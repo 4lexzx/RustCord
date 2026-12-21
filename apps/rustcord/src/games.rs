@@ -429,7 +429,10 @@ fn switched_off(games: &[Registered], exe: &str, application_id: Option<&str>) -
 
 /// The game running now: the one already playing while it runs, else the
 /// first program that is a game added by hand or one in Discord's list.
-fn scan(processes: &[Process], catalog: &Catalog, games: &[Registered], before: Option<&Playing>) -> Option<Playing> {
+/// `users` tells whether a process (by its ID) is the user's own: a
+/// service of the same name is never the game in the list (Intel's
+/// `LMS.exe` is "Last Man Standing" there).
+fn scan(processes: &[Process], catalog: &Catalog, games: &[Registered], before: Option<&Playing>, users: impl Fn(u32) -> bool) -> Option<Playing> {
     // The game still running: its own process, or (when that one closed)
     // another of the same program.
     if let Some(b) = before.filter(|b| !switched_off(games, &b.exe, b.application_id.as_deref())) {
@@ -452,7 +455,7 @@ fn scan(processes: &[Process], catalog: &Catalog, games: &[Registered], before: 
             return Some(Playing { name: g.name.clone(), application_id: None, exe: p.name.clone(), pid: p.pid, since_ms });
         }
         if let Some((id, name)) = p.listed(catalog) {
-            if switched_off(games, &p.name, Some(id)) {
+            if switched_off(games, &p.name, Some(id)) || !users(p.pid) {
                 continue;
             }
             return Some(Playing { name: name.to_string(), application_id: Some(id.to_string()), exe: p.name.clone(), pid: p.pid, since_ms });
@@ -611,6 +614,17 @@ mod os {
         };
         ok.then(|| String::from_utf16_lossy(&buf[..(len as usize).min(buf.len())]))
     }
+
+    /// Whether a process runs in this user's session (asked only of a game
+    /// found in the list): Windows' services run in session 0, and one that
+    /// can't be looked at isn't a program this user started.
+    pub fn users(pid: u32) -> bool {
+        use windows_sys::Win32::System::RemoteDesktop::ProcessIdToSessionId;
+        use windows_sys::Win32::System::Threading::GetCurrentProcessId;
+        let (mut mine, mut theirs) = (0u32, 0u32);
+        // SAFETY: each call only writes the session ID it's given room for.
+        unsafe { ProcessIdToSessionId(GetCurrentProcessId(), &mut mine) != 0 && ProcessIdToSessionId(pid, &mut theirs) != 0 && mine == theirs }
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -642,6 +656,11 @@ mod os {
 
     pub fn path(_pid: u32) -> Option<String> {
         None
+    }
+
+    /// (Only this user's processes are listed: another user's `exe` can't be read.)
+    pub fn users(_pid: u32) -> bool {
+        true
     }
 }
 
@@ -678,6 +697,16 @@ mod os {
     pub fn path(_pid: u32) -> Option<String> {
         None
     }
+
+    /// Whether a process (asked only of a game found in the list) is this
+    /// user's: the system's daemons run as other users.
+    pub fn users(pid: u32) -> bool {
+        // SAFETY: a zeroed plain C struct, filled by libproc, which is told its size.
+        let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+        let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
+        // SAFETY: as above; `getuid` can't fail.
+        unsafe { libc::proc_pidinfo(pid as libc::c_int, libc::PROC_PIDTBSDINFO, 0, (&mut info as *mut libc::proc_bsdinfo).cast(), size) == size && info.pbi_uid == libc::getuid() }
+    }
 }
 
 /// Elsewhere: no programs are seen.
@@ -691,6 +720,10 @@ mod os {
 
     pub fn path(_pid: u32) -> Option<String> {
         None
+    }
+
+    pub fn users(_pid: u32) -> bool {
+        true
     }
 }
 
@@ -760,7 +793,7 @@ fn run(asked: &mpsc::Receiver<Ask>, tell: impl Fn(Report), mut games: Vec<Regist
             tell(Report::ListDue(etag.clone().filter(|_| saved)));
         }
         let processes = os::processes();
-        let now = scan(&processes, &catalog, &games, playing.as_ref());
+        let now = scan(&processes, &catalog, &games, playing.as_ref(), os::users);
         if now != playing {
             playing = now;
             tell(Report::Playing(playing.clone()));
@@ -1031,9 +1064,21 @@ mod tests {
         let tsv = Catalog::from_discord(json).unwrap().to_tsv(None, 1);
         let (catalog, _, _) = Catalog::from_tsv(tsv).unwrap();
         let process = |wine| Process { wine, name: "game.exe".into(), path: None, pid: 1 };
-        let first = scan(&[process(true)], &catalog, &[], None).unwrap();
+        let first = scan(&[process(true)], &catalog, &[], None, |_| true).unwrap();
         assert_eq!(first.name, "Wine");
-        assert_eq!(scan(&[process(false)], &catalog, &[], Some(&first)).unwrap().name, "Native");
+        assert_eq!(scan(&[process(false)], &catalog, &[], Some(&first), |_| true).unwrap().name, "Native");
+    }
+
+    /// A service that shares a listed game's file name (Intel's `LMS.exe`
+    /// and "Last Man Standing") isn't played; the user's own program is.
+    #[test]
+    fn services_are_never_the_listed_game() {
+        let json = br#"[{"id":"1","name":"Last Man Standing","executables":[{"os":"win32","name":"lms.exe"},{"os":"linux","name":"lms.exe"},{"os":"darwin","name":"lms.exe"}]}]"#;
+        let catalog = Catalog::from_discord(json).unwrap();
+        let process = |pid| Process { wine: false, name: "lms.exe".into(), path: None, pid };
+        let users = |pid| pid != 7;
+        assert_eq!(scan(&[process(7)], &catalog, &[], None, users), None);
+        assert_eq!(scan(&[process(7), process(8)], &catalog, &[], None, users).map(|p| p.pid), Some(8));
     }
 
     #[test]
