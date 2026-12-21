@@ -70,6 +70,7 @@ mod updater;
 mod video;
 mod wallpaper_filter;
 mod window_frame;
+mod window_buttons;
 mod window_place;
 #[cfg(windows)]
 mod window_resize;
