@@ -483,6 +483,8 @@ Still stuck? [Report it](https://github.com/VRonGitHub/RustCord/issues/new?templ
 
 - Voice channels and calls: mute, deafen, devices, volumes, Voice Isolation (noise suppression),
   echo cancellation (WebRTC's AEC3), ping stats and automatic rejoin
+- Pop a server call out into a window of its own, as in Discord's desktop app: streams keep
+  playing there while the main window is minimized or in the tray
 - Calls start in the voice region closest to you: RustCord measures the regions as Discord's
   desktop app does (Discord in a browser can't), and streams follow the channel's Region Override.
   Voice playback adapts its delay to a jittery connection and rebuilds lost packets from the
