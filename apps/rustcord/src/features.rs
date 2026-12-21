@@ -165,6 +165,9 @@ pub struct ComposeTools {
     pub command_files: Vec<(String, serde_json::Value)>,
     /// The composer's rect this frame (the command list sits above it).
     pub composer_rect: Option<(Id, egui::Rect)>,
+    /// The message box last in use when two are drawn (a channel's and its
+    /// split thread's): only it tells where lists and pickers go.
+    pub composer_owner: Option<Id>,
     /// Escape closed the command list for this draft.
     pub apps_dismissed: Option<(Id, String)>,
     /// The draft the command list was up for last frame (see `slash_listing`).
