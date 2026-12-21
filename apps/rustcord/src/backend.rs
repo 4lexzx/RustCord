@@ -1059,10 +1059,12 @@ async fn run(mut rx: UnboundedReceiver<Command>, base: Emitter) {
                     crate::cache::show_ready(account, move |snapshot| em.emit(Event::CachedReady(snapshot)));
                 }
                 // Dev aid: RUSTCORD_DUMP_API="/a|/b" saves those GET responses
-                // as JSON next to the log (for studying Discord's API shapes).
+                // as JSON next to the log (for studying Discord's API shapes),
+                // once READY has had time to arrive: web asks nothing before it.
                 if let Ok(paths) = crate::diagnostics::dev_var("RUSTCORD_DUMP_API") {
                     let http = http.clone();
                     tokio::spawn(async move {
+                        tokio::time::sleep(std::time::Duration::from_secs(15)).await;
                         let dir = crate::paths::config_dir().map(|d| d.join("api-dump"));
                         let Some(dir) = dir else { return };
                         let _ = std::fs::create_dir_all(&dir);
