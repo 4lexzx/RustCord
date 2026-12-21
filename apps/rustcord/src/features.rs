@@ -665,6 +665,8 @@ pub struct AccountEdit {
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct LocalPrefs {
+    /// Call window's outer position and inner size in egui points.
+    pub call_window: Option<[f32; 4]>,
     /// UI zoom (1.0 = 100%).
     pub zoom: f32,
     pub reduced_motion: bool,
@@ -927,7 +929,7 @@ impl LocalPrefs {
 
 impl Default for LocalPrefs {
     fn default() -> Self {
-        Self { zoom: 1.0, reduced_motion: false, high_performance: false, soundcloud_status: true, time_format: None, hour24: false, sidebar_width: crate::ui::SIDEBAR_DEFAULT, theme_color: None,
+        Self { call_window: None, zoom: 1.0, reduced_motion: false, high_performance: false, soundcloud_status: true, time_format: None, hour24: false, sidebar_width: crate::ui::SIDEBAR_DEFAULT, theme_color: None,
             spellcheck: true,
             self_mute: false,
             self_deaf: false,

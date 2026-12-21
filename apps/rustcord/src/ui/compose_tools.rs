@@ -1771,7 +1771,7 @@ impl RustCord {
 
     pub(super) fn app_launcher_ui(&mut self, ctx: &egui::Context) {
         let Some((ch, composer)) = self.compose.composer_rect else { return };
-        if Some(ch) != self.current_channel || self.compose.command.is_some() {
+        if Some(ch) != self.viewport_channel() || self.compose.command.is_some() {
             self.compose.apps_listing = None;
             return;
         }

@@ -2286,7 +2286,7 @@ impl RustCord {
             }
             UiAction::GuildPage(guild, page) => self.open_guild_page(guild, page),
             UiAction::UseCommand(name) => {
-                if let Some(ch) = self.current_channel {
+                if let Some(ch) = self.viewport_channel() {
                     // (With the space, the one command by that name is picked.)
                     self.drafts.insert(ch, format!("/{name} "));
                     self.compose.focus_composer = true;

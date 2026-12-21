@@ -2,6 +2,7 @@
 
 mod badge_notice;
 mod call;
+pub(crate) mod call_popout;
 mod chat;
 mod chat_placeholder;
 pub mod emoji_frecency;
@@ -379,15 +380,26 @@ impl RustCord {
         }
     }
 
-    pub fn main_ui(&mut self, ctx: &egui::Context) {
-        let t = self.theme.clone();
-        let start = std::time::Instant::now();
-        let fill = |c: Color32| t.page(c);
+    pub fn main_ui(&mut self, ctx: &egui::Context, hidden: bool) {
         if self.folders_last_guild != self.current_guild {
             self.better_folders_switched();
         }
         self.applications_tick();
         self.onboarding_tick();
+        // The popout can receive a frame for every video frame. Keep the
+        // request handlers running without laying out the hidden chat.
+        if hidden {
+            self.discover_tick();
+        } else {
+            self.main_panels(ctx);
+        }
+        self.main_overlays(ctx);
+    }
+
+    fn main_panels(&mut self, ctx: &egui::Context) {
+        let t = self.theme.clone();
+        let start = std::time::Instant::now();
+        let fill = |c: Color32| t.page(c);
         // The Horizontal UI theme: the server list runs along the top, over
         // the channel list and the chat.
         let horizontal = ui_theme::current().horizontal();
@@ -591,7 +603,9 @@ impl RustCord {
                     // would show the chat onboarding holds back.)
                     self.onboarding_blocked_ui(ui, g)
                 } else if self.showing_call_view() {
-                    self.call_view_ui(ui)
+                    if let Some(channel) = self.current_channel {
+                        self.call_view_ui(ui, channel);
+                    }
                 } else {
                     self.chat_ui(ui)
                 }
@@ -631,6 +645,9 @@ impl RustCord {
         if onboarding.is_none() {
             self.floating_user_panel(ctx, panel_right);
         }
+    }
+
+    fn main_overlays(&mut self, ctx: &egui::Context) {
         self.applications_ui(ctx);
         self.voice_menu_ui(ctx);
         self.soundboard_ui(ctx);
@@ -653,7 +670,9 @@ impl RustCord {
         self.saved_limit_ui(ctx);
         self.favorites_menu_ui(ctx);
         self.favorites_dialogs_ui(ctx);
-        self.stage_dialogs_ui(ctx);
+        if self.call_popout.is_none() {
+            self.stage_dialogs_ui(ctx);
+        }
         self.gate_dialogs_ui(ctx);
         self.tts_pump(ctx);
         self.permission_sync_ui(ctx);
@@ -667,7 +686,9 @@ impl RustCord {
         self.compose_tick();
         self.attachment_dialogs_ui(ctx);
         self.plus_menu_ui(ctx);
-        self.poll_dialog_ui(ctx);
+        if !matches!((&self.call_popout, &self.compose.poll), (Some(window), Some(poll)) if window.channel == poll.channel) {
+            self.poll_dialog_ui(ctx);
+        }
         self.schedule_dialog_ui(ctx);
         self.translate_modal_ui(ctx);
         self.expression_picker_ui(ctx);
@@ -683,9 +704,11 @@ impl RustCord {
         self.remove_friend_ui(ctx);
         self.share_picker_ui(ctx);
         self.stream_card_ui(ctx);
-        self.watching_fullscreen_ui(ctx);
-        self.watching_pip_ui(ctx);
-        self.camera_fullscreen_ui(ctx);
+        if self.call_popout.is_none() {
+            self.watching_fullscreen_ui(ctx);
+            self.watching_pip_ui(ctx);
+            self.camera_fullscreen_ui(ctx);
+        }
         self.server_settings_ui(ctx);
         self.quest_video_ui(ctx);
         self.account_menu_ui(ctx);
@@ -705,7 +728,9 @@ impl RustCord {
         self.fetch_wanted_badges();
         self.fetch_wanted_registry();
         self.media_viewer_ui(ctx);
-        self.camera_confirm_ui(ctx);
+        if self.call_popout.is_none() {
+            self.camera_confirm_ui(ctx);
+        }
         self.video_fullscreen_ui(ctx);
         self.drop_overlay(ctx);
         self.handle_dropped_files(ctx);

@@ -639,6 +639,7 @@ pub struct RustCord {
     pub call_check: Option<Id>,
     /// Incoming calls you dismissed here (their popup stays away).
     pub dismissed_calls: std::collections::HashSet<Id>,
+    pub call_popout: Option<Box<crate::ui::call_popout::CallPopout>>,
     /// Voice & Video preferences, device list, mic test and call view menus.
     pub voice_ui: crate::voice_call::VoiceUi,
     /// The soundboard picker, the servers' sounds and sounds waiting to play.
@@ -1120,6 +1121,7 @@ impl RustCord {
             last_call_saved: last_call,
             call_check: None,
             dismissed_calls: Default::default(),
+            call_popout: None,
             voice_ui: crate::voice_call::VoiceUi::load(),
             soundboard: Default::default(),
             rpc_activities: Default::default(),
@@ -5934,6 +5936,7 @@ impl eframe::App for RustCord {
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.save_nav();
         self.save_window_place();
+        self.close_call_popout();
         if self.zoom_unsaved.take().is_some() {
             self.save_prefs();
         }
@@ -6057,7 +6060,8 @@ impl eframe::App for RustCord {
         self.save_folds_when_due(ctx);
         self.save_onboarding_when_due(ctx);
         // Watched every frame (edges only count once), used by the message box.
-        self.compose.paste_key = crate::clipboard::paste_pressed() && ctx.input(|i| i.focused);
+        let paste = crate::clipboard::paste_pressed();
+        self.compose.paste_key = paste && ctx.input(|i| i.focused);
         self.track_missed(ctx);
         self.update_badge();
         self.update_tray();
@@ -6082,10 +6086,13 @@ impl eframe::App for RustCord {
         }
         self.autoscroll.before_ui(ctx);
         self.store.frame = ctx.cumulative_pass_nr() + 1;
-        self.title_bar(ctx);
+        let hidden = self.call_popout.is_some() && (self.window_hidden || ctx.input(|i| i.viewport().minimized == Some(true)));
+        if !hidden {
+            self.title_bar(ctx);
+        }
         match self.screen {
             Screen::Login => self.login_ui(ctx),
-            Screen::Main => self.main_ui(ctx),
+            Screen::Main => self.main_ui(ctx, hidden),
         }
         self.check_window_frame(ctx);
         self.typing_tick(ctx);
@@ -6147,6 +6154,7 @@ impl eframe::App for RustCord {
         if crate::ui::ui_theme::current().pills() {
             crate::ui::ui_theme::round_into_pills(ctx);
         }
+        self.call_popout_ui(ctx, paste);
         // Typing indicators expire on their own; the audio seek bar moves.
         // With nothing on screen that changes by itself (nobody typing, no
         // call or stream), a slow heartbeat is enough: everything else
