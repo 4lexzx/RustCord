@@ -3279,6 +3279,7 @@ impl RustCord {
             }
         }
         self.theme_wallpaper_settings(ui, t);
+        self.theme_window_settings(ui, t);
 
         divider(ui, t);
         subheading(ui, t, "QuickCSS");
@@ -3386,14 +3387,60 @@ impl RustCord {
         };
         note(ui, t, &status);
         if self.theme_extra.wallpaper_texture.is_some() {
-            let (moved, done) = super::voice_menu::slider_row(ui, t, egui::Id::new("theme_wallpaper_clear"), "Transparency", &mut self.prefs.glass_transparency, 100.0);
-            if moved {
-                self.theme.glass_clear = (self.prefs.glass_transparency / 100.0).clamp(0.0, 1.0);
-            }
-            if done {
+            self.glass_transparency_slider(ui, t, "theme_wallpaper_clear");
+            note(ui, t, "How much of the wallpaper shows through RustCord's panels.");
+        }
+    }
+
+    /// Under a theme made for a see-through window (Discord Mica): whether
+    /// this system makes one, what shows through it (Windows' materials, as
+    /// Vesktop offers them) and how much shows through its panels.
+    fn theme_window_settings(&mut self, ui: &mut Ui, t: &Theme) {
+        use crate::backdrop::Material;
+        if !self.theme_report.as_ref().is_some_and(|r| r.clear_window) {
+            return;
+        }
+        ui.add_space(16.0);
+        subheading(ui, t, "See-through window");
+        if !self.window_see_through() {
+            note(ui, t, "The see-through window needs Windows 11 22H2 or later, so here the panels stay opaque.");
+            return;
+        }
+        note(ui, t, "The theme is made for a see-through window, so what is behind RustCord shows through its panels.");
+        // (The macOS UI theme's window is always Acrylic.)
+        if !self.prefs.ui_theme.see_through() {
+            let current = Material::CHOICES.iter().position(|m| *m == self.prefs.see_through_material).unwrap_or(0);
+            let desc = match Material::CHOICES[current] {
+                Material::Mica => "Your desktop wallpaper, blurred and tinted: the windows behind RustCord don't show. Windows turns it plain while another window is in use.",
+                Material::MicaAlt => "Mica with more of your wallpaper's colour, as Windows' tabbed windows have it. Windows turns it plain while another window is in use.",
+                Material::Acrylic => "What is behind RustCord, other windows included, blurred.",
+            };
+            let names = Material::CHOICES.map(Material::name);
+            // (The window follows on the next frame, see `sync_backdrop`.)
+            if let Some(i) = choice_row(ui, t, "see_through_material", "Window material", desc, &names, current) {
+                self.prefs.see_through_material = Material::CHOICES[i];
                 self.save_prefs();
             }
-            note(ui, t, "How much of the wallpaper shows through RustCord's panels.");
+            if self.prefs.see_through_material == Material::Acrylic {
+                let desc = "When off, RustCord turns solid while you use another window, like Windows' own see-through windows.";
+                if let Some(on) = toggle_row(ui, t, "Stay see-through when unfocused", desc, self.prefs.glass_unfocused) {
+                    self.prefs.glass_unfocused = on;
+                    self.save_prefs();
+                }
+            }
+        }
+        self.glass_transparency_slider(ui, t, "theme_window_clear");
+        note(ui, t, "How much of what is behind RustCord shows through its window.");
+    }
+
+    /// The see-through panels' Transparency (the macOS UI theme's setting too).
+    fn glass_transparency_slider(&mut self, ui: &mut Ui, t: &Theme, id: &str) {
+        let (moved, done) = super::voice_menu::slider_row(ui, t, egui::Id::new(id), "Transparency", &mut self.prefs.glass_transparency, 100.0);
+        if moved {
+            self.theme.glass_clear = (self.prefs.glass_transparency / 100.0).clamp(0.0, 1.0);
+        }
+        if done {
+            self.save_prefs();
         }
     }
 }
