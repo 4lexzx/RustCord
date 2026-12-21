@@ -143,8 +143,9 @@ A copy from a package manager is updated by the package manager instead of by Ru
   ```
 
 - **What works:** chat, voice and video calls, Go Live and nearly everything else. Keybinds that
-  work in other apps, the game overlay, the startup settings and video quests are Windows-only for
-  now. On a Wayland desktop RustCord runs through XWayland.
+  work in other apps, the startup settings and video quests are Windows-only for now. The game
+  overlay is new on Linux: it shows over games under X11 or XWayland while a compositor runs (turn
+  it on in **Settings → Game Overlay**). On a Wayland desktop RustCord runs through XWayland.
 - **Spell checking** uses the system's Hunspell dictionaries (for example `hunspell-fr`,
   `hunspell-en_us`), found for your system language plus English; words added with "Add to
   Dictionary" are kept in RustCord's config folder (`dictionary.txt`).
@@ -212,7 +213,8 @@ xattr -dr com.apple.quarantine /Applications/RustCord.app
   **Always Allow**. It asks for the microphone in your first call.
 - **What works:** chat, voice calls, Rich Presence and the unread badge on the Dock icon. Go Live
   screen sharing, video attachments and desktop notifications aren't on macOS yet. The camera is experimental on macOS: turn it on in **Settings → Experimental → Cameras on
-  macOS** (macOS asks for camera access the first time).
+  macOS** (macOS asks for camera access the first time). The game overlay is new on macOS: turn it
+  on in **Settings → Game Overlay**.
 - macOS support is still new, so please [report problems](https://github.com/VRonGitHub/RustCord/issues).
 
 <a id="highlights"></a>
@@ -495,7 +497,10 @@ Still stuck? [Report it](https://github.com/VRonGitHub/RustCord/issues/new?templ
 - Soundboard: every server's sounds and Discord's, and you hear the ones others play
 - Push to Talk (with Discord's sounds), and Toggle Mute / Toggle Deafen / Toggle Screen Share /
   Toggle Streamer Mode keybinds that work in any app, also on Mouse 4, Mouse 5 or the middle
-  button; an in-game voice overlay (both Windows)
+  button (Windows)
+- A game overlay like Discord's desktop app's: voice, chat, notifications and quick actions over
+  your game, in see-through windows of RustCord's own, nothing added to the game (Windows; new on
+  Linux and macOS)
 - End-to-end encrypted calls (Discord's DAVE protocol)
 
 </details>

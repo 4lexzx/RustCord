@@ -427,10 +427,11 @@ pub struct VoicePrefs {
     pub stream_fps: u32,
     /// Go Live's "Mute stream audio": share the picture without the computer's sound.
     pub mute_stream_audio: bool,
-    /// Game Overlay (Windows, `overlay/`): Discord's in-game overlay, shown
-    /// over games. On for new installs, as in Discord's desktop app; the
-    /// switch of the voice widget it replaces (saved under the same name)
-    /// carries over, so whoever had that one off keeps the overlay off.
+    /// Game Overlay (`overlay/`): Discord's in-game overlay, shown over
+    /// games. On for new Windows installs, as in Discord's desktop app (off
+    /// elsewhere, where it's new: Discord has none there); the switch of the
+    /// voice widget it replaces (saved under the same name) carries over, so
+    /// whoever had that one off keeps the overlay off.
     pub game_overlay: bool,
     /// Only while a game is in front, not over the desktop or other apps.
     pub overlay_only_in_games: bool,
@@ -510,7 +511,7 @@ impl Default for VoicePrefs {
             stream_resolution: 720,
             stream_fps: 30,
             mute_stream_audio: false,
-            game_overlay: true,
+            game_overlay: cfg!(windows),
             overlay_only_in_games: true,
             overlay_only_speaking: false,
             overlay_names: OverlayNames::Always,

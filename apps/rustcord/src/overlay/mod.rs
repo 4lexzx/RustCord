@@ -1,37 +1,57 @@
-//! The in-game overlay (Windows only; User Settings > Game Overlay):
-//! Discord's overlay, with its widgets (voice, quick actions, notifications
-//! and a chat), shown over the game you play. Shift + ` unlocks it to move
-//! widgets, pin them, and chat.
+//! The in-game overlay (User Settings > Game Overlay): Discord's overlay,
+//! with its widgets (voice, quick actions, notifications and a chat), shown
+//! over the game you play. Shift + ` unlocks it to move widgets, pin them,
+//! and chat. Discord has it on Windows only; RustCord has it on Windows,
+//! on Linux (X11, and games under XWayland) and on macOS, where it's new and
+//! off until turned on.
 //!
 //! Discord draws its overlay inside the game. RustCord doesn't go near the
 //! game: the overlay is made of see-through, always-on-top windows of
-//! RustCord's own (layered windows), and clicks pass through them unless
-//! the overlay is unlocked. Nothing is injected into a game or hooked inside
-//! it, so there is nothing for anti-cheat software to object to; a game in
-//! exclusive fullscreen simply covers it (borderless and windowed games
-//! don't).
+//! RustCord's own, and clicks pass through them unless the overlay is
+//! unlocked. Nothing is injected into a game or hooked inside it, so there
+//! is nothing for anti-cheat software to object to; a game in exclusive
+//! fullscreen simply covers it (borderless and windowed games don't).
 //!
 //! What it costs:
 //! - Off: nothing.
-//! - On, no game in front: a WinEvent hook on RustCord's main thread, called
-//!   when another window comes to the front (its program's path is looked up
-//!   once per window). No thread, window, timer or polling.
-//! - A game in front: the overlay's thread, with an egui context of its own
-//!   drawn on the CPU only when what it shows changes, into windows the size
-//!   of the pinned widgets; the lock shortcut is read every 20 ms (see
-//!   `hotkey.rs`). RustCord's frame hashes what the overlay would show (no
-//!   allocation) and sends a new copy only when that changed. When the game
-//!   leaves the front, the thread ends and its windows are destroyed.
+//! - On, no game in front: a watch on the window in front (Windows: a
+//!   WinEvent hook on RustCord's main thread; X11: a thread asleep until the
+//!   active window changes; macOS: a notification when another app comes to
+//!   the front). The program behind a window is looked up once per window.
+//!   No timer or polling.
+//! - A game in front: the overlay's thread (`thread.rs`), with an egui
+//!   context of its own drawn on the CPU only when what it shows changes,
+//!   into windows the size of the pinned widgets. RustCord's frame hashes
+//!   what the overlay would show (no allocation) and sends a new copy only
+//!   when that changed. When the game leaves the front, the thread ends and
+//!   its windows are destroyed.
 //!
 //! The game keeps the keyboard: the overlay's windows don't come to the
 //! front, and only a click in the overlay chat's message box takes the
-//! keyboard, until the message is sent or Esc is pressed (see `win.rs`).
-//! While a game is in front, the lock shortcut is the overlay's alone.
+//! keyboard, until the message is sent or Esc is pressed. While a game is
+//! in front, the lock shortcut is the overlay's alone.
 
+mod detect;
 mod model;
 mod raster;
+mod thread;
 mod ui;
+#[cfg(windows)]
 mod win;
+#[cfg(windows)]
+use win as sys;
+#[cfg(target_os = "linux")]
+mod x11;
+#[cfg(target_os = "linux")]
+use x11 as sys;
+#[cfg(target_os = "macos")]
+mod mac;
+#[cfg(target_os = "macos")]
+use mac as sys;
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+mod none;
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+use none as sys;
 
 use crate::app::RustCord;
 use crate::i18n::{tr, trf};
@@ -40,6 +60,7 @@ use discord::model::{Id, User};
 use eframe::egui;
 use model::{Action, Chat, ImageKey, Line, Member, Model, Notice, NoticeKind, Voice};
 use std::collections::{HashMap, VecDeque};
+use thread::{Cmd, Config, Event};
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 use std::time::Instant;
@@ -56,17 +77,18 @@ const CHAT_MESSAGES: usize = 30;
 /// Channels kept as "Recent overlay chats".
 const RECENT_CHATS: usize = 5;
 
+#[cfg(windows)]
 pub use win::lock_key_pressed;
 
 /// The overlay as RustCord's frame sees it.
 #[derive(Default)]
 pub struct Overlay {
     /// The watch on the window in front, while the overlay is turned on.
-    watch: Option<win::Watch>,
+    watch: Option<sys::Watch>,
     /// Windows refused the watch: tried once per run.
     watch_failed: bool,
     /// Its thread: only while a game is in front (or it shows anyway).
-    window: Option<win::Handle>,
+    window: Option<sys::Handle>,
     /// The game it was last put over, and the last one it welcomed.
     target: Option<isize>,
     welcomed: Option<isize>,
@@ -75,7 +97,7 @@ pub struct Overlay {
     /// Unlocked: it takes the pointer (the keyboard stays with the game).
     pub unlocked: bool,
     /// What the overlay's thread was last told.
-    config: Option<win::Config>,
+    config: Option<Config>,
     /// Hash of what it was last sent.
     sent: Option<u64>,
     /// Pictures asked for: loading, sent, or failed (`None`).
@@ -102,7 +124,7 @@ impl Overlay {
     pub fn set_unlocked(&mut self, on: bool) {
         self.unlocked = on;
         if let Some(w) = &self.window {
-            w.send(win::Cmd::Unlock(on));
+            w.send(Cmd::Unlock(on));
         }
     }
 
@@ -124,6 +146,63 @@ pub fn combo_pressed() -> Option<(u32, u32)> {
     // Keyboard keys only (no mouse buttons), the modifiers and Windows keys aside.
     let key = (0x08..=0xfe_u32).filter(|vk| !matches!(vk, 0x10..=0x12 | 0x5b | 0x5c | 0xa0..=0xa5)).find(|vk| pressed(*vk))?;
     combo(key, mods)
+}
+
+/// The same from the keys RustCord's window was given (Linux and macOS,
+/// where the keyboard isn't read from the system).
+pub fn combo_typed(input: &egui::InputState) -> Option<(u32, u32)> {
+    input.events.iter().find_map(|e| match e {
+        egui::Event::Key { key, physical_key, pressed: true, repeat: false, modifiers } => {
+            let mods = [(modifiers.alt, MOD_ALT), (modifiers.ctrl, MOD_CONTROL), (modifiers.shift, MOD_SHIFT)].into_iter().filter(|(on, _)| *on).fold(0, |m, (_, bit)| m | bit);
+            // (Where the key is: Shift + ` types ~, which egui has no key for.)
+            combo(virtual_key(physical_key.unwrap_or(*key))?, mods)
+        }
+        _ => None,
+    })
+}
+
+/// An egui key as Windows' virtual key (as shortcuts are saved).
+fn virtual_key(key: egui::Key) -> Option<u32> {
+    use egui::Key as K;
+    let name = key.name();
+    // A to Z and 0 to 9: their own character.
+    if let [c] = name.as_bytes() {
+        if c.is_ascii_uppercase() || c.is_ascii_digit() {
+            return Some(u32::from(*c));
+        }
+    }
+    if let Some(n) = name.strip_prefix('F').and_then(|n| n.parse::<u32>().ok()).filter(|n| (1..=24).contains(n)) {
+        return Some(0x6f + n);
+    }
+    Some(match key {
+        K::Backspace => 0x08,
+        K::Tab => 0x09,
+        K::Enter => 0x0d,
+        K::Escape => 0x1b,
+        K::Space => 0x20,
+        K::PageUp => 0x21,
+        K::PageDown => 0x22,
+        K::End => 0x23,
+        K::Home => 0x24,
+        K::ArrowLeft => 0x25,
+        K::ArrowUp => 0x26,
+        K::ArrowRight => 0x27,
+        K::ArrowDown => 0x28,
+        K::Insert => 0x2d,
+        K::Delete => 0x2e,
+        K::Semicolon => 0xba,
+        K::Equals => 0xbb,
+        K::Comma => 0xbc,
+        K::Minus => 0xbd,
+        K::Period => 0xbe,
+        K::Slash => 0xbf,
+        K::Backtick => 0xc0,
+        K::OpenBracket => 0xdb,
+        K::Backslash => 0xdc,
+        K::CloseBracket => 0xdd,
+        K::Quote => 0xde,
+        _ => return None,
+    })
 }
 
 /// `key` with `mods`, if that makes a shortcut (see [`combo_pressed`]).
@@ -178,7 +257,7 @@ impl RustCord {
             let o = &mut self.overlay;
             *o = Overlay { notices: std::mem::take(&mut o.notices), seen: std::mem::take(&mut o.seen), watch_failed: o.watch_failed, ..Default::default() };
             if on {
-                self.overlay.watch = win::Watch::start(ctx);
+                self.overlay.watch = sys::Watch::start(ctx);
                 self.overlay.watch_failed = self.overlay.watch.is_none();
             }
         }
@@ -193,7 +272,7 @@ impl RustCord {
                 watch.set_rules(rules);
             }
         }
-        let game = self.overlay.watch.as_ref().and_then(win::Watch::game);
+        let game = self.overlay.watch.as_ref().and_then(sys::Watch::game);
         // A game leaving the front (Alt + Tab) takes the unlocked overlay
         // with it, as Discord's goes with its game.
         if game.is_none() && self.overlay.target.is_some() && self.overlay.unlocked {
@@ -206,7 +285,7 @@ impl RustCord {
         let Some(w) = &self.overlay.window else { return };
         if self.overlay.target != game {
             self.overlay.target = game;
-            w.send(win::Cmd::Target(game.unwrap_or(0)));
+            w.send(Cmd::Target(game.unwrap_or(0)));
             if let Some(g) = game {
                 self.overlay_saw(g);
             }
@@ -220,16 +299,16 @@ impl RustCord {
             self.overlay_event(ctx, event);
         }
         let prefs = &self.voice_ui.prefs;
-        let config = match win::dev_game() {
+        let config = match thread::dev_game() {
             // (A test window's pretend game never takes the user's own keys:
             // its shortcut is Ctrl + Alt + Shift + F11.)
-            Some(_) => win::Config { key: 0x7a, mods: MOD_ALT | MOD_CONTROL | MOD_SHIFT },
-            None => win::Config { key: prefs.overlay_lock_key, mods: prefs.overlay_lock_mods },
+            Some(_) => Config { key: 0x7a, mods: MOD_ALT | MOD_CONTROL | MOD_SHIFT },
+            None => Config { key: prefs.overlay_lock_key, mods: prefs.overlay_lock_mods },
         };
         if self.overlay.config != Some(config) {
             self.overlay.config = Some(config);
             if let Some(w) = &self.overlay.window {
-                w.send(win::Cmd::Config(config));
+                w.send(Cmd::Config(config));
             }
         }
         if !self.overlay.pending.is_empty() {
@@ -242,7 +321,7 @@ impl RustCord {
         self.overlay.sent = Some(hash);
         let model = self.overlay_model();
         if let Some(w) = &self.overlay.window {
-            w.send(win::Cmd::Model(Arc::new(model)));
+            w.send(Cmd::Model(Arc::new(model)));
         }
     }
 
@@ -256,9 +335,9 @@ impl RustCord {
         o.images.clear();
         o.pending.clear();
         if start {
-            let w = win::Handle::start(ctx.clone());
+            let w = sys::Handle::start(ctx.clone());
             if o.unlocked {
-                w.send(win::Cmd::Unlock(true));
+                w.send(Cmd::Unlock(true));
             }
             o.window = Some(w);
         } else {
@@ -268,7 +347,7 @@ impl RustCord {
 
     /// A game came to the front: listed in Settings > Game Overlay > Games.
     fn overlay_saw(&mut self, game: isize) {
-        let Some((exe, title)) = win::game_info(game) else { return };
+        let Some((exe, title)) = sys::game_info(game) else { return };
         let registered = self.games.registered.iter().find(|g| g.exe == exe).map(|g| g.name.clone()).filter(|n| !n.is_empty());
         let name = registered.or(Some(title).filter(|t| !t.is_empty())).unwrap_or_else(|| exe.clone());
         let seen = &mut self.overlay.seen;
@@ -279,8 +358,8 @@ impl RustCord {
 
     /// Which programs are games for the watch: the games the overlay is
     /// turned off for, Registered Games, and the game detected now.
-    fn overlay_rules(&self) -> win::Rules {
-        let mut rules = win::Rules::default();
+    fn overlay_rules(&self) -> detect::Rules {
+        let mut rules = detect::Rules::default();
         rules.off.extend(self.voice_ui.prefs.overlay_off_games.iter().map(|g| g.exe.clone()));
         for g in &self.games.registered {
             if g.off { &mut rules.off } else { &mut rules.games }.push(g.exe.clone());
@@ -303,16 +382,16 @@ impl RustCord {
         h.finish()
     }
 
-    fn overlay_event(&mut self, ctx: &egui::Context, event: win::Event) {
+    fn overlay_event(&mut self, ctx: &egui::Context, event: Event) {
         match event {
-            win::Event::Unlocked(on) => {
+            Event::Unlocked(on) => {
                 self.overlay.unlocked = on;
                 if !on {
                     self.overlay.chat_closed = false;
                 }
                 self.overlay.sent = None;
             }
-            win::Event::Actions(actions) => {
+            Event::Actions(actions) => {
                 for action in actions {
                     self.overlay_action(ctx, action);
                 }
@@ -450,7 +529,7 @@ impl RustCord {
             let (key, ..) = o.pending.swap_remove(i);
             o.images.insert(key, image.is_some().then_some(true));
             if let (Some(image), Some(w)) = (image, &o.window) {
-                w.send(win::Cmd::Image(key, Arc::new(image)));
+                w.send(Cmd::Image(key, Arc::new(image)));
             }
         }
     }
@@ -667,19 +746,13 @@ mod tests {
         assert_eq!(combo(0x20, 0), None);
         assert_eq!(shortcut_keys(0xc0, MOD_SHIFT), ["SHIFT", "`"]);
         assert_eq!(shortcut_keys(0x4f, MOD_CONTROL | MOD_ALT), ["CTRL", "ALT", "O"]);
-    }
-
-    #[test]
-    fn games_are_told_from_other_apps() {
-        assert!(!win::classify(Some(r"c:\program files\google\chrome\application\chrome.exe"), true));
-        assert!(!win::classify(Some(r"c:\program files (x86)\steam\steam.exe"), true));
-        assert!(!win::classify(Some(r"c:\windows\notepad.exe"), false));
-        assert!(win::classify(Some(r"d:\steamlibrary\steamapps\common\game\game.exe"), false));
-        assert!(win::classify(Some(r"d:\games\mygame\game.exe"), false));
-        assert!(win::classify(Some(r"c:\users\u\appdata\local\roblox\versions\v1\robloxplayerbeta.exe"), false));
-        // Anti-cheat may hide the program: fullscreen without a frame counts.
-        assert!(win::classify(None, true));
-        assert!(!win::classify(None, false));
+        // Recorded from egui's keys (Linux and macOS).
+        assert_eq!(virtual_key(egui::Key::Backtick), Some(0xc0));
+        assert_eq!(virtual_key(egui::Key::O), Some(0x4f));
+        assert_eq!(virtual_key(egui::Key::Num5), Some(0x35));
+        assert_eq!(virtual_key(egui::Key::F11), Some(0x7a));
+        assert_eq!(virtual_key(egui::Key::F), Some(0x46));
+        assert_eq!(virtual_key(egui::Key::Copy), None);
     }
 
     #[test]
@@ -687,9 +760,9 @@ mod tests {
         // 0.4.49's voice widget, turned off (or never turned on): the overlay stays off.
         let old: crate::voice_call::VoicePrefs = serde_json::from_str(r#"{"game_overlay": false}"#).unwrap();
         assert!(!old.game_overlay);
-        // A new install: on, as in Discord.
+        // A new install: on, as in Discord (on Windows; new and off elsewhere).
         let new: crate::voice_call::VoicePrefs = serde_json::from_str("{}").unwrap();
-        assert!(new.game_overlay);
+        assert_eq!(new.game_overlay, cfg!(windows));
     }
 
     #[test]

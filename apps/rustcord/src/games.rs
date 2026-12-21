@@ -193,6 +193,15 @@ pub fn window_pid(_: &str) -> Option<u32> {
     None
 }
 
+/// One process's program, as game detection names it: its file name (lower
+/// case; for a Windows program Wine runs, that program's) and its path.
+/// For the game overlay, about the app in front.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub fn program_of(pid: u32) -> Option<(String, String)> {
+    let p = os::process(pid)?;
+    Some((p.name, p.path?))
+}
+
 /// Whether `path` (in the list's form) is `exe`: it ends with it, at a folder boundary.
 fn path_is(path: &str, exe: &str) -> bool {
     path.len() >= exe.len() && path.ends_with(exe) && (path.len() == exe.len() || path.as_bytes()[path.len() - exe.len() - 1] == b'/')
@@ -613,24 +622,22 @@ mod os {
     pub fn processes() -> Vec<Process> {
         let me = std::process::id();
         let Ok(dir) = std::fs::read_dir("/proc") else { return Vec::new() };
-        dir.flatten()
-            .filter_map(|e| e.file_name().to_str()?.parse::<u32>().ok())
-            .filter(|&pid| pid != me)
-            .filter_map(|pid| {
-                let path = std::fs::read_link(format!("/proc/{pid}/exe")).ok()?.to_string_lossy().into_owned();
-                // (A program replaced while running reads "… (deleted)".)
-                let path = path.strip_suffix(" (deleted)").unwrap_or(&path).to_string();
-                let name = super::file_name(&path);
-                // Every Windows program Wine runs is Wine's loader here: the
-                // one it runs is on its command line, read for these only.
-                if super::is_wine_loader(name) {
-                    let file = std::fs::File::open(format!("/proc/{pid}/cmdline")).ok()?;
-                    let (name, path) = super::read_wine_program(file)?;
-                    return Some(Process { wine: true, name, path: Some(path), pid });
-                }
-                Some(Process { wine: false, name: name.to_lowercase(), path: Some(path), pid })
-            })
-            .collect()
+        dir.flatten().filter_map(|e| e.file_name().to_str()?.parse::<u32>().ok()).filter(|&pid| pid != me).filter_map(process).collect()
+    }
+
+    pub fn process(pid: u32) -> Option<Process> {
+        let path = std::fs::read_link(format!("/proc/{pid}/exe")).ok()?.to_string_lossy().into_owned();
+        // (A program replaced while running reads "… (deleted)".)
+        let path = path.strip_suffix(" (deleted)").unwrap_or(&path).to_string();
+        let name = super::file_name(&path);
+        // Every Windows program Wine runs is Wine's loader here: the
+        // one it runs is on its command line, read for these only.
+        if super::is_wine_loader(name) {
+            let file = std::fs::File::open(format!("/proc/{pid}/cmdline")).ok()?;
+            let (name, path) = super::read_wine_program(file)?;
+            return Some(Process { wine: true, name, path: Some(path), pid });
+        }
+        Some(Process { wine: false, name: name.to_lowercase(), path: Some(path), pid })
     }
 
     pub fn path(_pid: u32) -> Option<String> {
@@ -657,17 +664,15 @@ mod os {
         // SAFETY: the buffer is `bytes` long and libproc is told so.
         let n = unsafe { libc::proc_listallpids(pids.as_mut_ptr().cast(), bytes) };
         pids.truncate(n.max(0) as usize);
-        let mut out = Vec::new();
-        let mut buf = vec![0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
-        for pid in pids.into_iter().filter(|&p| p > 0 && p as u32 != me) {
-            // SAFETY: the buffer is PROC_PIDPATHINFO_MAXSIZE bytes and libproc is told so.
-            let len = unsafe { libc::proc_pidpath(pid, buf.as_mut_ptr().cast(), buf.len() as u32) };
-            if len > 0 {
-                let path = String::from_utf8_lossy(&buf[..(len as usize).min(buf.len())]).into_owned();
-                out.push(Process { wine: false, name: super::file_name(&path).to_lowercase(), path: Some(path), pid: pid as u32 });
-            }
-        }
-        out
+        pids.into_iter().filter(|&p| p > 0 && p as u32 != me).filter_map(|pid| process(pid as u32)).collect()
+    }
+
+    pub fn process(pid: u32) -> Option<Process> {
+        let mut buf = [0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
+        // SAFETY: the buffer is PROC_PIDPATHINFO_MAXSIZE bytes and libproc is told so.
+        let len = unsafe { libc::proc_pidpath(pid as libc::c_int, buf.as_mut_ptr().cast(), buf.len() as u32) };
+        let path = String::from_utf8_lossy(buf.get(..usize::try_from(len).ok().filter(|n| *n > 0)?)?).into_owned();
+        Some(Process { wine: false, name: super::file_name(&path).to_lowercase(), path: Some(path), pid })
     }
 
     pub fn path(_pid: u32) -> Option<String> {

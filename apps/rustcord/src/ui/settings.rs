@@ -963,7 +963,7 @@ impl RustCord {
                 for (group, pages) in NAV {
                     let hit = |p: &Page| {
                         (p.tab != SettingsTab::RegisteredGames || games_on)
-                            && (p.tab != SettingsTab::GameOverlay || cfg!(windows))
+                            && (p.tab != SettingsTab::GameOverlay || cfg!(any(windows, target_os = "linux", target_os = "macos")))
                             && (q.is_empty() || crate::i18n::tr(p.label).to_lowercase().contains(&q) || p.subs.iter().any(|s| crate::i18n::tr(s).to_lowercase().contains(&q)))
                     };
                     if !pages.iter().any(hit) {
@@ -3711,19 +3711,19 @@ impl RustCord {
         }
     }
 
-    /// User Settings > Game Overlay (Windows): Discord's overlay settings, for
+    /// User Settings > Game Overlay: Discord's overlay settings, for
     /// RustCord's overlay (see `overlay/`).
-    #[cfg(windows)]
     fn game_overlay_tab(&mut self, ui: &mut Ui, t: &Theme) {
         use crate::voice_call::{OverlayNames, OverlayWidgetKind};
         section(ui, t, 0, "Overview");
-        if let Some(v) = toggle_row(
-            ui,
-            t,
-            "Enable Overlay",
-            "Shows the overlay over games in windowed or borderless mode. RustCord draws it in see-through windows of its own: nothing is added to the game.",
-            self.voice_ui.prefs.game_overlay,
-        ) {
+        let about = if cfg!(target_os = "linux") {
+            "Shows the overlay over games under X11 or XWayland, while a compositor runs. RustCord draws it in see-through windows of its own: nothing is added to the game. New on Linux."
+        } else if cfg!(target_os = "macos") {
+            "Shows the overlay over games, fullscreen ones too. RustCord draws it in see-through windows of its own: nothing is added to the game. New on macOS."
+        } else {
+            "Shows the overlay over games in windowed or borderless mode. RustCord draws it in see-through windows of its own: nothing is added to the game."
+        };
+        if let Some(v) = toggle_row(ui, t, "Enable Overlay", about, self.voice_ui.prefs.game_overlay) {
             self.voice_ui.prefs.game_overlay = v;
             self.voice_ui.changed();
         }
@@ -3841,12 +3841,8 @@ impl RustCord {
         }
     }
 
-    #[cfg(not(windows))]
-    fn game_overlay_tab(&mut self, _: &mut Ui, _: &Theme) {}
-
     /// The overlay's "Toggle overlay lock" shortcut, recorded like Push to
     /// Talk's but as a combination (see `overlay::combo_pressed`).
-    #[cfg(windows)]
     fn overlay_shortcut_row(&mut self, ui: &mut Ui, t: &Theme) {
         let rec_id = egui::Id::new("settings_overlay_lock_recording");
         let recording = ui.data(|d| d.get_temp::<bool>(rec_id).unwrap_or(false));
@@ -3871,7 +3867,7 @@ impl RustCord {
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(30));
             if ui.input(|i| i.key_pressed(Key::Escape)) {
                 ui.data_mut(|d| d.insert_temp(rec_id, false));
-            } else if let Some((key, mods)) = crate::overlay::combo_pressed().filter(|(key, _)| *key != 0x1b) {
+            } else if let Some((key, mods)) = crate::overlay::combo_pressed().or_else(|| ui.input(crate::overlay::combo_typed)).filter(|(key, _)| *key != 0x1b) {
                 self.voice_ui.prefs.overlay_lock_key = key;
                 self.voice_ui.prefs.overlay_lock_mods = mods;
                 self.voice_ui.changed();

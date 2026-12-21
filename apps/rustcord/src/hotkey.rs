@@ -135,6 +135,10 @@ pub fn set_overlay_lock_key(combo: Option<(u32, u32)>) {
     }
 }
 
+/// (Elsewhere the overlay takes its shortcut from the game itself.)
+#[cfg(not(windows))]
+pub fn set_overlay_lock_key(_: Option<(u32, u32)>) {}
+
 #[cfg(windows)]
 fn pack(combo: Option<(u32, u32)>) -> u32 {
     combo.map_or(0, |(key, mods)| (key & 0xffff) | mods << 16)

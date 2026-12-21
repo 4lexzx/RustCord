@@ -811,9 +811,8 @@ pub struct RustCord {
     pub remove_friend: Option<(Id, String)>,
     /// "Invite to Server" picked there: (channel the invite is for, who gets it).
     pub profile_invites: Vec<(Id, Id)>,
-    /// The in-game voice overlay (Voice & Video > Game Overlay); nothing
-    /// runs while it is off or RustCord isn't in a call.
-    #[cfg(windows)]
+    /// The in-game overlay (User Settings > Game Overlay); nothing runs
+    /// while it is off or no game is in front.
     pub overlay: crate::overlay::Overlay,
     /// Which heavy things are open, to hand back what each took once it
     /// closes (see `decompress`).
@@ -1182,7 +1181,6 @@ impl RustCord {
             laid_out_at: None,
             window_file,
             window_place,
-            #[cfg(windows)]
             overlay: Default::default(),
             decompress: Default::default(),
             server_settings_shown: false,
@@ -5008,7 +5006,6 @@ impl RustCord {
             return;
         }
         // In game, the overlay shows it (Game Overlay > Notifications > Messages).
-        #[cfg(windows)]
         if self.overlay_message(guild, channel, author, who, text) {
             return;
         }
@@ -6118,7 +6115,6 @@ impl eframe::App for RustCord {
         self.registry_tick();
         self.calls_tick();
         self.streams_tick();
-        #[cfg(windows)]
         self.overlay_tick(ctx);
         // An AutoMod alert's "Remove Restrictions" finished.
         match self.api_take("automod_clear_raid") {
