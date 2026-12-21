@@ -596,7 +596,10 @@ native hooks at the same points instead, and popular plugins are ported to them 
 | ShowTimeoutDuration | ShowTimeoutDuration | A clock beside the name of someone in a timeout, with how long it still lasts. |
 | VoiceChatDoubleClick | VoiceChatDoubleClick | Voice channels in the channel list are joined with a double click, so a stray click doesn't connect you. |
 
-Plugins are switched on and configured in **⚙ → Rencord Plugins**, which has a search box.
+Plugins are switched on and configured in **⚙ → Rencord Plugins**. It shows a box for each kind
+of plugin (Messages, Appearance, Servers & Channels, Friends & Profiles, Voice & Video, Media,
+Privacy & Safety, Utility, and Your Plugins); a box opens its plugins as tiles, and a tile opens
+the plugin's settings. The search box looks through every plugin and its settings at once.
 MessageLogger and ClearURLs start on; the rest start off. A plugin that crashes is turned off
 instead of taking RustCord down.
 
@@ -604,7 +607,7 @@ instead of taking RustCord down.
 
 Put a folder containing `manifest.json` and `plugin.wasm` under `plugins/` next to
 `rencord.json`. The original WASM plugin contribution is by ZroIsHere. Open
-**Rencord Plugins → External plugins** and choose **Reload** to rescan. Reload
+**Rencord Plugins → Your Plugins** and choose **Reload** to rescan. Reload
 turns off all external plugins, as do logout, switching accounts and restarting.
 Discovery reads only manifests. **Enable** shows the module's SHA-256. Compare
 it with a trusted copy before confirming. Confirmation checks the bytes again.

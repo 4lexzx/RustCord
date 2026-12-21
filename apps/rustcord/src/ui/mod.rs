@@ -28,6 +28,7 @@ mod login;
 mod members;
 mod mentions;
 pub mod message_keys;
+mod plugin_page;
 pub mod plugin_search;
 pub mod search;
 pub mod select;
