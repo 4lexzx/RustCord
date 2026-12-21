@@ -247,6 +247,9 @@ impl Install {
     /// This copy's install; None for a copy that doesn't update itself.
     #[cfg(windows)]
     fn find(pretend: bool) -> Option<Self> {
+        if !cfg!(any(target_arch = "x86_64", target_arch = "aarch64")) {
+            return None;
+        }
         let dir = if pretend {
             PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("Programs").join("RustCord")
         } else {
@@ -260,10 +263,9 @@ impl Install {
     }
 
     /// The program `install.sh` recorded, when it is the one running.
-    /// (Releases are built for x86-64 only.)
     #[cfg(target_os = "linux")]
     fn find(_pretend: bool) -> Option<Self> {
-        if !cfg!(target_arch = "x86_64") {
+        if !cfg!(any(target_arch = "x86_64", target_arch = "aarch64")) {
             return None;
         }
         let exe = std::env::current_exe().ok()?.canonicalize().ok()?;
@@ -385,7 +387,7 @@ fn install_tarball(file: &Path, exe: &Path, version: &str) -> Result<(), String>
         if !tar.success() {
             return Err(unpack_failed(&tar));
         }
-        let program = unpack.join(format!("RustCord-{version}-linux-x86_64")).join("rustcord");
+        let program = unpack.join(linux_folder(version)).join("rustcord");
         replace_program(&program, exe).map_err(|e| crate::i18n::trf("Couldn't put RustCord {version} in place ({e})", &[("version", &version), ("e", &e)]))
     })();
     let _ = std::fs::remove_dir_all(&unpack);
@@ -553,10 +555,15 @@ fn run(status: &Mutex<Status>, wake: &Receiver<()>, ctx: &eframe::egui::Context,
     }
 }
 
+fn linux_folder(version: &str) -> String {
+    format!("RustCord-{version}-linux-{}", std::env::consts::ARCH)
+}
+
 /// The files a release updates each system from: the Windows installer,
 /// the Linux archive and the macOS disk image.
 fn release_files(version: &str) -> [String; 3] {
-    [format!("RustCordSetup-{version}.exe"), format!("RustCord-{version}-linux-x86_64.tar.gz"), format!("RustCord-{version}-macos-universal.dmg")]
+    let suffix = if cfg!(target_arch = "aarch64") { "-arm64" } else { "" };
+    [format!("RustCordSetup-{version}{suffix}.exe"), format!("{}.tar.gz", linux_folder(version)), format!("RustCord-{version}-macos-universal.dmg")]
 }
 
 /// The release a `/releases/tag/<tag>` page is for, with every system's
@@ -879,10 +886,17 @@ mod tests {
         let r = release_at("https://github.com/VRonGitHub/RustCord/releases/tag/v0.4.48").unwrap();
         assert_eq!(r["tag_name"], "v0.4.48");
         let urls: Vec<&str> = r["assets"].as_array().unwrap().iter().filter_map(|a| a["browser_download_url"].as_str()).collect();
-        assert!(urls.contains(&"https://github.com/VRonGitHub/RustCord/releases/download/v0.4.48/RustCordSetup-0.4.48.exe"));
-        assert!(urls.contains(&"https://github.com/VRonGitHub/RustCord/releases/download/v0.4.48/RustCordSetup-0.4.48.exe.sha256"));
-        // Linux and macOS update from the same page.
-        assert!(urls.contains(&"https://github.com/VRonGitHub/RustCord/releases/download/v0.4.48/RustCord-0.4.48-linux-x86_64.tar.gz.sig"));
+        let (setup, archive) = if cfg!(target_arch = "aarch64") {
+            ("RustCordSetup-0.4.48-arm64.exe", "RustCord-0.4.48-linux-aarch64.tar.gz")
+        } else {
+            ("RustCordSetup-0.4.48.exe", "RustCord-0.4.48-linux-x86_64.tar.gz")
+        };
+        for file in [setup, archive] {
+            for suffix in ["", ".sha256", ".sig"] {
+                let url = format!("https://github.com/VRonGitHub/RustCord/releases/download/v0.4.48/{file}{suffix}");
+                assert!(urls.contains(&url.as_str()));
+            }
+        }
         assert!(urls.contains(&"https://github.com/VRonGitHub/RustCord/releases/download/v0.4.48/RustCord-0.4.48-macos-universal.dmg"));
         // (Not redirected: no tag, no release.)
         assert!(release_at("https://github.com/VRonGitHub/RustCord/releases/latest").is_none());
@@ -953,7 +967,8 @@ mod tests {
     #[test]
     fn linux_update_replaces_the_program() {
         let dir = scratch("linux");
-        sh("mkdir -p pack/RustCord-9.9.9-linux-x86_64 bin && printf 'new' > pack/RustCord-9.9.9-linux-x86_64/rustcord && tar -C pack -czf release.tar.gz RustCord-9.9.9-linux-x86_64 && printf 'old' > bin/rustcord", &dir);
+        let folder = super::linux_folder("9.9.9");
+        sh(&format!("mkdir -p pack/{folder} bin && printf 'new' > pack/{folder}/rustcord && tar -C pack -czf release.tar.gz {folder} && printf 'old' > bin/rustcord"), &dir);
         let exe = dir.join("bin").join("rustcord");
         super::install_tarball(&dir.join("release.tar.gz"), &exe, "9.9.9").unwrap();
         assert_eq!(std::fs::read_to_string(&exe).unwrap(), "new");

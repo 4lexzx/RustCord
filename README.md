@@ -65,6 +65,7 @@ Windows 10 (1903 or newer) or Windows 11. No administrator rights needed.
 
 Download **`RustCordSetup-<version>.exe`** from
 [Releases](https://github.com/VRonGitHub/RustCord/releases/latest) and run it.
+On Windows on ARM, use **`RustCordSetup-<version>-arm64.exe`**.
 
 - The installer isn't code-signed, so SmartScreen may warn the first time: **More info → Run anyway**.
 - RustCord then keeps itself up to date (turn that off in **Settings → About**). Running a newer
@@ -104,7 +105,9 @@ sudo pacman -S webkit2gtk-4.1          # Arch
 
 Download **`RustCord-<version>-linux-x86_64.tar.gz`** from
 [Releases](https://github.com/VRonGitHub/RustCord/releases/latest), unpack it and run
-`install.sh`. It installs RustCord for your account only (no root) and adds it to your app menu:
+`install.sh`. On ARM64, download **`RustCord-<version>-linux-aarch64.tar.gz`** and use
+`aarch64` in place of `x86_64` below. The script installs RustCord for your account only
+(no root) and adds it to your app menu:
 
 ```sh
 tar -xzf RustCord-<version>-linux-x86_64.tar.gz
