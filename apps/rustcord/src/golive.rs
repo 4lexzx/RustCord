@@ -1886,13 +1886,19 @@ impl RustCord {
         // Rate open beside it on hover, as in Discord.
         if let Some((opened, mut sub)) = pk.options {
             let needs = |height: u32, fps: u32| (!stream_quality_allowed(premium, tier, height, fps)).then(|| stream_quality_needs(height));
+            // The menu and its submenu stay directly above the window. The window
+            // asks for the top every frame, and layers that all ask keep their old
+            // order among themselves (egui), so a menu that asked for the top too
+            // opened behind the window from its second time on, out of sight and
+            // out of reach (and a submenu from its second hover).
+            let window = egui::LayerId::new(Order::Foreground, egui::Id::new("share_picker"));
             let menu = egui::Area::new(egui::Id::new("share_options_menu"))
                 .order(Order::Foreground)
                 .pivot(Align2::RIGHT_BOTTOM)
                 .fixed_pos(pos2(gear.right(), gear.top() - 8.0))
                 .constrain(true)
                 .show(ctx, |ui| {
-                    ui.ctx().move_to_top(ui.layer_id());
+                    ui.ctx().set_sublayer(window, ui.layer_id());
                     crate::ui::voice_menu::menu_frame(&t).show(ui, |ui| {
                         let modes = [PRESET_GAMING, PRESET_SCREENSHARE, PRESET_CUSTOM].map(|value| {
                             let q = preset_quality(value, premium, tier, custom);
@@ -1974,7 +1980,7 @@ impl RustCord {
                     (Align2::RIGHT_TOP, menu.left() - 4.0)
                 };
                 let shown = egui::Area::new(egui::Id::new("share_options_sub")).order(Order::Foreground).pivot(pivot).fixed_pos(pos2(x, top - 8.0)).constrain(true).show(ctx, |ui| {
-                    ui.ctx().move_to_top(ui.layer_id());
+                    ui.ctx().set_sublayer(window, ui.layer_id());
                     crate::ui::voice_menu::menu_frame(&t).show(ui, |ui| {
                         ui.set_width(sub_width);
                         ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
