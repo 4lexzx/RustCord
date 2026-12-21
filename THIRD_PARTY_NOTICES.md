@@ -304,6 +304,7 @@ is granted here:
 - `apps/rustcord/fonts/dns/`: Discord's display-name fonts. Most are renamed builds of fonts
   under the SIL Open Font License 1.1 (their name tables credit the original designers);
   `dns17-Pricedown.otf` is a commercial Typodermic font.
+- Many of the texts in `apps/rustcord/i18n/`: Discord's own interface strings and translations.
 
 RustCord's own logo (`apps/rustcord/assets/rustcord.*`, `icon-256.png`) is under RustCord's
 licence. Emoji images and Discord's notification sounds are not in the repository: they are
