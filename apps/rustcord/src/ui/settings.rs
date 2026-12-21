@@ -3209,9 +3209,8 @@ impl RustCord {
 
     fn developer_tab(&mut self, ui: &mut Ui, t: &Theme) {
         section(ui, t, 0, "Developer");
-        if self.settings_ready(ui, t) {
-            self.discord_toggle(ui, t, "developer_mode", "Developer Mode", "Developer Mode exposes context menu items helpful for people writing apps using the Discord API.", false, false);
-        }
+        // Saved where Discord web keeps it, and where every menu reads it.
+        self.proto_toggle(ui, t, super::favorites::DEVELOPER_MODE, "Developer Mode", "Developer Mode exposes context menu items helpful for people writing apps using the Discord API.", false, false, false);
         soon(ui, t, "Application Test Mode", "Enter your Discord application ID to enable test mode for that application.");
     }
 
