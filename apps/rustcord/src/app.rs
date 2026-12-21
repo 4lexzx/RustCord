@@ -726,6 +726,8 @@ pub struct RustCord {
     pub updater: Option<crate::updater::Updater>,
     /// Discord's "Briefly leave voice?" before restarting into an update.
     pub update_confirm: bool,
+    /// The version "Check for Updates" found that you said no to.
+    pub update_declined: Option<String>,
     /// Windows 11 corner rounding asked for (once the window exists).
     corners_rounded: bool,
     /// The see-through window last asked for (wanted, dark tint, stays
@@ -1189,6 +1191,7 @@ impl RustCord {
             server_settings_shown: false,
             updater: crate::updater::Updater::start(&cc.egui_ctx),
             update_confirm: false,
+            update_declined: None,
             corners_rounded: false,
             backdrop_asked: None,
             see_through: false,
@@ -4908,7 +4911,10 @@ impl RustCord {
         // (Over a theme's wallpaper the panels are see-through, as over the
         // see-through window's backdrop.)
         self.theme.glass = self.see_through || self.theme_extra.wallpaper_texture.is_some();
-        self.theme.glass_clear = (self.prefs.glass_transparency / 100.0).clamp(0.0, 1.0);
+        self.sync_glass();
+        if self.see_through && self.own_transparency() {
+            self.theme = self.theme.clone().over_anything();
+        }
         if if self.prefs.contrast_sync { crate::tray::system_high_contrast() } else { self.prefs.high_contrast } {
             self.theme = self.theme.clone().high_contrast();
         }
@@ -5156,20 +5162,28 @@ impl RustCord {
     /// Vesktop.
     fn sync_backdrop(&mut self, ctx: &egui::Context) {
         use crate::backdrop::Material;
-        if self.hwnd == 0 {
+        if cfg!(windows) && self.hwnd == 0 {
             return;
         }
         let ui_theme = self.prefs.ui_theme.see_through();
         let theme = self.theme_report.as_ref().is_some_and(|r| r.clear_window);
-        let material = if ui_theme { Material::Acrylic } else { self.prefs.see_through_material };
-        let asked = (ui_theme || theme, !self.theme.light, material == Material::Acrylic && self.prefs.glass_unfocused, material);
+        let own = self.own_transparency();
+        let material = match () {
+            _ if ui_theme => Material::Acrylic,
+            _ if own && self.prefs.window_blur => Material::Blurred,
+            _ if own => Material::Clear,
+            _ => self.prefs.see_through_material,
+        };
+        let asked = (ui_theme || theme || own, !self.theme.light, material == Material::Acrylic && self.prefs.glass_unfocused, material);
         if self.backdrop_asked != Some(asked) {
             let before = self.backdrop_asked.replace(asked);
             let on = crate::backdrop::set(self.hwnd, asked.0, asked.1, asked.2, asked.3);
             match (asked.0, on) {
+                (true, true) if own => log::info!("see-through window: on ({material:?}, Window Transparency)"),
                 (true, true) if asked.2 => log::info!("see-through window: on, asked to stay see-through while unfocused"),
                 (true, true) => log::info!("see-through window: on (Windows {material:?})"),
                 (true, false) => log::info!("see-through window: not available on this system, panels stay opaque"),
+                (false, _) if before.is_some_and(|b| b.0) => log::info!("see-through window: off"),
                 _ => {}
             }
             if on != self.see_through {
@@ -5200,6 +5214,27 @@ impl RustCord {
                 ctx.request_repaint_after(Duration::from_millis(100));
             }
         }
+    }
+
+    /// The window is see-through because of Appearance → Window
+    /// Transparency: for any theme that doesn't bring its own.
+    pub(crate) fn own_transparency(&self) -> bool {
+        self.prefs.window_transparency > 0.0 && !self.theme_brings_transparency()
+    }
+
+    /// The UI theme or the colour theme decides what shows through the
+    /// window (a CSS theme's wallpaper included).
+    pub(crate) fn theme_brings_transparency(&self) -> bool {
+        self.prefs.ui_theme.see_through() || self.theme_extra.wallpaper_texture.is_some() || self.theme_report.as_ref().is_some_and(|r| r.clear_window)
+    }
+
+    /// How see-through the panels are (when they are), 0 to 1, with text
+    /// outlined to match.
+    pub(crate) fn sync_glass(&mut self) {
+        let own = self.own_transparency() && self.see_through;
+        let percent = if own { self.prefs.window_transparency } else { self.prefs.glass_transparency };
+        self.theme.glass_clear = (percent / 100.0).clamp(0.0, 1.0);
+        crate::style::outline_text(if own { self.theme.glass_clear } else { 0.0 }, self.theme.light);
     }
 
     /// The window is see-through now.

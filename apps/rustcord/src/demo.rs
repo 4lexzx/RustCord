@@ -36,6 +36,7 @@ const C_HANGOUT: u64 = 16;
 const C_GIFS: u64 = 17;
 /// Stickers of every kind, for playback and the sticker popout.
 const C_STICKERS: u64 = 18;
+const C_IDEAS: u64 = 19;
 
 const G_VEN: u64 = 20;
 /// Dev aid for applications: a server you applied to and aren't in.
@@ -314,6 +315,20 @@ fn scripted_message(id: u64, channel: u64, author: u64, content: &str) -> Value 
             "thumbnail": { "url": "https://i.ytimg.com/vi/dQw4w9WgXcQ/maxresdefault.jpg", "width": 1280, "height": 720 },
             "video": { "url": "https://www.youtube.com/embed/dQw4w9WgXcQ", "width": 1280, "height": 720 },
         }]);
+        return v;
+    }
+    // Someone joining the server, with the button to wave at them.
+    if content == "[[join]]" {
+        let mut v = message(id, channel, author, "");
+        v["type"] = json!(7);
+        return v;
+    }
+    // A reply to a message with a server's own emoji in it, on two lines.
+    if content == "[[emojireply]]" {
+        let mut v = message(id, channel, author, "the quoted line shows them as pictures");
+        v["type"] = json!(19);
+        v["message_reference"] = json!({ "channel_id": channel.to_string(), "message_id": (id - 1).to_string(), "guild_id": G_RUST.to_string() });
+        v["referenced_message"] = message(id - 1, channel, FERRIS, "both <:cry:1126160979865120818><a:partyblob:392938283556143104>\nand 🦀 too");
         return v;
     }
     // "[[sticker:id:format:name]]": a sticker message (Discord's own Lottie
@@ -757,6 +772,7 @@ fn demo_ready() -> Value {
                     chan(C_LINKS, 0, "🔗・links", Some(C_RUST_TEXT), 2),
                     chan(C_GIFS, 0, "gifs", Some(C_RUST_TEXT), 3),
                     chan(C_STICKERS, 0, "stickers", Some(C_RUST_TEXT), 4),
+                    chan(C_IDEAS, 15, "ideas", Some(C_RUST_TEXT), 5),
                     chan(C_RUST_VOICE_CAT, 4, "Voice Channels", None, 1),
                     hangout,
                 ],
@@ -1013,6 +1029,8 @@ fn script(channel: u64) -> &'static [(u64, &'static str)] {
             (CLIPPY, "[[oldlink]]"),
             (CORRO, "[[gameinvite]]"),
             (FERRIS, "[[gamemention]]"),
+            (CORRO, "[[emojireply]]"),
+            (CLIPPY, "[[join]]"),
         ],
         C_GIFS => &[
             (FERRIS, "[[gifv:xT9IgG50Fb7Mi0prBC]]"),
@@ -1096,6 +1114,26 @@ const PAGE: u64 = 50;
 fn history_now() -> u64 {
     static START: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
     *START.get_or_init(crate::app::now_ms)
+}
+
+/// #ideas' posts and their first messages, as Discord's search answers.
+fn forum_posts() -> Value {
+    let posts = [
+        (CORRO, "Crab themed cursors", "a **crab** for every state <:cry:1126160979865120818><a:partyblob:392938283556143104>"),
+        (FERRIS, "A dark mode for the light mode", "for <@1002>, who keeps asking 🦀"),
+    ];
+    let (mut threads, mut firsts) = (Vec::new(), Vec::new());
+    for (i, (author, name, text)) in posts.into_iter().enumerate() {
+        let at = history_now() - (i as u64 + 1) * 3_600_000;
+        let id = Id::from_timestamp_ms(at).0;
+        threads.push(json!({
+            "id": id.to_string(), "type": 11, "name": name, "guild_id": G_RUST.to_string(), "parent_id": C_IDEAS.to_string(),
+            "owner_id": author.to_string(), "message_count": 0, "last_message_id": id.to_string(),
+            "thread_metadata": { "archived": false, "archive_timestamp": iso(at), "auto_archive_duration": 4320, "locked": false },
+        }));
+        firsts.push(message(id, id, author, text));
+    }
+    json!({ "threads": threads, "first_messages": firsts, "has_more": false })
 }
 
 /// A channel's whole scripted history, newest first (the newest page, then
@@ -1759,6 +1797,11 @@ pub async fn run(mut rx: UnboundedReceiver<Command>, em: Emitter) {
                 let (channel, message) = (ids.next().unwrap_or_default().to_string(), ids.next().unwrap_or_default().to_string());
                 em.emit(Event::Api { tag, result: Ok(Value::Null) });
                 dispatch(&em, "SAVED_MESSAGE_DELETE", json!({ "channel_id": channel, "message_id": message }));
+            }
+            // The forum's posts, all of them active.
+            Command::Api { tag, path, body: None, .. } if path.starts_with(&format!("/channels/{C_IDEAS}/threads/search")) => {
+                let active = path.contains("archived=false");
+                em.emit(Event::Api { tag, result: Ok(if active { forum_posts() } else { json!({ "threads": [], "first_messages": [], "has_more": false }) }) });
             }
             // One message waiting in the scheduler (tomorrow at 1 PM).
             Command::Api { tag, path, body: None, .. } if path == "/users/@me/scheduled-messages" => {

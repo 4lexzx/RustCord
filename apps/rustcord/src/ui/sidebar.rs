@@ -2209,7 +2209,6 @@ impl RustCord {
         let mut voice_profile: Option<(discord::model::User, egui::Pos2)> = None;
         let mut voice_menu: Option<(Id, Id, egui::Pos2)> = None;
         let mut stream_hover: Option<(Id, Id, egui::Pos2, Rect)> = None;
-        let mut watch_stream: Option<(Id, Id)> = None;
         let mut join_voice: Option<Id> = None;
         let mut channel_menu: Option<(Id, egui::Pos2)> = None;
         // A voice channel's status editor to open, and whether a voice channel
@@ -2570,16 +2569,15 @@ impl RustCord {
                             } else {
                                 super::paint_text_emoji(ui, &p, pos2(av.right() + 8.0, r.center().y), &uname, FontId::proportional(14.0), fg);
                             }
-                            if flags.streaming && vresp.hovered() && self.member_drag.is_none() {
+                            if flags.streaming && vresp.hovered() && self.member_drag.is_none() && self.profile.is_none() {
                                 stream_hover = Some((uid, *id, pos2(ui.max_rect().right() + 8.0, row.top() - 40.0), r));
                             }
                             if vresp.secondary_clicked() {
                                 voice_menu = Some((uid, *id, vresp.interact_pointer_pos().unwrap_or(row.center())));
                             }
                             if vresp.clicked() {
-                                if flags.streaming && Some(uid) != self.store.me_id() {
-                                    watch_stream = Some((uid, *id));
-                                } else if let Some(u) = user {
+                                // (A streamer too: Watch Stream is on their card.)
+                                if let Some(u) = user {
                                     voice_profile = Some((u, vresp.interact_pointer_pos().unwrap_or(row.center())));
                                 }
                             }
@@ -2592,6 +2590,8 @@ impl RustCord {
             self.set_category_collapsed(id, !self.collapsed.contains(&id));
         }
         if let Some((u, at)) = voice_profile {
+            // (Their profile opens where a streamer's card is.)
+            self.golive_ui.card = None;
             self.open_profile(u, Some(gid), at + vec2(16.0, -40.0));
         }
         if let Some((uid, channel, at)) = voice_menu {
@@ -2607,9 +2607,6 @@ impl RustCord {
                 }
                 _ => self.golive_ui.card = Some(crate::golive::StreamCard { streamer: uid, channel, at, row, seen, shown: None }),
             }
-        }
-        if let Some((uid, ch)) = watch_stream {
-            self.watch_from_list(uid, ch);
         }
         if let Some(id) = drag_start.filter(|_| self.channel_drag.is_none()) {
             self.channel_drag = Some(id);
@@ -2840,19 +2837,6 @@ impl RustCord {
                 Some(u) => super::paint_styled_name(&painter, name_pos, Align2::LEFT_CENTER, &name, name_font, u, fg),
                 None => painter.text(name_pos, Align2::LEFT_CENTER, &name, name_font, fg),
             };
-            if let Some(u) = recipient {
-                let mut right_edge = name_rect.right();
-                if let Some(e) = self.rencord.enabled("PlatformIndicators").filter(|e| e.settings.bool("list")) {
-                    if let Some(p) = self.store.presences.get(&u.id) {
-                        let w = super::paint_platform_indicators(ui, &painter, right_edge + 5.0, name_y, &p.client_status, e.settings.bool("colorMobileIndicator"), t.text_muted, &resp);
-                        if w > 0.0 {
-                            right_edge += 5.0 + w;
-                        }
-                    }
-                }
-                let shapes = super::nameplate_shapes(ui, inner, 8.0, u, super::Plate::Channel, resp.hovered(), selected, Some(right_edge));
-                ui.painter().set(plate_slot, egui::Shape::Vec(shapes));
-            }
             // Discord: hovering a DM (or having it open) swaps the pin / badge
             // slot for a small x that closes the DM (it stays in your history).
             let close_slot = Rect::from_center_size(pos2(inner.right() - 16.0, inner.center().y), vec2(24.0, 24.0));
@@ -2881,14 +2865,27 @@ impl RustCord {
                 let c = if resp.hovered() { t.header_primary } else { t.interactive_normal };
                 ui.painter().text(pos2(inner.right() - 16.0, inner.center().y), Align2::CENTER_CENTER, icon::PIN, icon_font(14.0), c);
             }
-            let mut x = name_rect.right() + 6.0;
+            let (mut x, mut right_edge) = (name_rect.right() + 6.0, name_rect.right());
             // (Discord's DM rows carry no APP tag for bots; only Discord's own
             // system account keeps its OFFICIAL tag.)
             if let Some(right) = recipient.filter(|u| u.system).and_then(|u| super::paint_bot_badge(&painter, x, name_y, u, t)) {
-                x = right + 4.0;
+                (x, right_edge) = (right + 4.0, right);
             }
             if let Some((tag, badge)) = &tag {
-                super::paint_tag_chip(ui, &painter, x, name_y, tag, badge.as_deref(), t);
+                right_edge = x + super::paint_tag_chip(ui, &painter, x, name_y, tag, badge.as_deref(), t);
+            }
+            // Rencord's PlatformIndicators after the name and its tag.
+            if let Some(u) = recipient {
+                if let Some(e) = self.rencord.enabled("PlatformIndicators").filter(|e| e.settings.bool("list")) {
+                    if let Some(p) = self.store.presences.get(&u.id) {
+                        let w = super::paint_platform_indicators(ui, &painter, right_edge + 5.0, name_y, &p.client_status, e.settings.bool("colorMobileIndicator"), t.text_muted, &resp);
+                        if w > 0.0 {
+                            right_edge += 5.0 + w;
+                        }
+                    }
+                }
+                let shapes = super::nameplate_shapes(ui, inner, 8.0, u, super::Plate::Channel, resp.hovered(), selected, Some(right_edge));
+                ui.painter().set(plate_slot, egui::Shape::Vec(shapes));
             }
             if let Some(sub) = &sub {
                 sub.paint(ui, &painter, pos2(inner.left() + 52.0, inner.center().y + 9.0), t.text_muted);

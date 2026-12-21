@@ -747,6 +747,17 @@ impl Theme {
         self
     }
 
+    /// For a window with anything behind it (Appearance → Window
+    /// Transparency): the dimmer text moves toward the brightest, the more
+    /// the more see-through the panels are.
+    pub fn over_anything(mut self) -> Self {
+        let (strong, k) = (self.header_primary, 0.25 + self.glass_clear * 0.5);
+        for c in [&mut self.text_muted, &mut self.header_secondary, &mut self.interactive_normal, &mut self.interactive_muted, &mut self.channel_default] {
+            *c = c.lerp_to_gamma(strong, k);
+        }
+        self
+    }
+
     /// Your own Nitro client theme (Discord's custom gradient): its colours
     /// spread evenly at `angle`, surfaces mixed toward its darkest colour at
     /// 5 % lightness (60 + 0.4 × (100 − base mix) %), text 30 % toward it
@@ -1173,6 +1184,16 @@ static SYSTEM_TEXT_LCD: AtomicU8 = AtomicU8::new(0);
 pub fn set_see_through_text(on: bool) {
     let mode = if on { 0 } else { SYSTEM_TEXT_LCD.load(Ordering::Relaxed) };
     eframe::egui_glow::painter::TEXT_LCD.store(mode, Ordering::Relaxed);
+}
+
+/// A soft outline round text, dark round light text and light round dark
+/// text, so it reads over whatever shows through the window. `clear`: how
+/// see-through the panels are (0: no outline). Coloured text (names, links)
+/// is outlined as the theme's other text is.
+pub fn outline_text(clear: f32, light_theme: bool) {
+    use eframe::egui::epaint::tessellator::{TEXT_OUTLINE, TEXT_OUTLINE_LIGHT_FROM};
+    TEXT_OUTLINE.store((clear.clamp(0.0, 1.0) * 90.0).round() as u8, Ordering::Relaxed);
+    TEXT_OUTLINE_LIGHT_FROM.store(if light_theme { 85 } else { 15 }, Ordering::Relaxed);
 }
 
 /// 0: grayscale, 1: ClearType on an RGB screen, 2: on a BGR screen.
@@ -2002,6 +2023,8 @@ pub mod icon {
     pub const X_SMALL: &str = "\u{F104D}";
     /// LanguageIcon (Translate).
     pub const LANGUAGE: &str = "\u{F104E}";
+    /// ImagePlusIcon (a new forum post's "Add Media").
+    pub const IMAGE_PLUS: &str = "\u{F104F}";
     /// CircleInformationIcon, ArrowSmallLeft/Right, EyeSlashIcon.
     pub const CIRCLE_INFO: &str = "\u{F101D}";
     pub const ARROW_LEFT: &str = "\u{F101E}";
