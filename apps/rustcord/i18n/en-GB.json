@@ -91,6 +91,7 @@
   "Mentions any of the selected users": "Mentions any of the selected users",
   "Mic volume": "Mic volume",
   "Minimize": "Minimise",
+  "Minimize, Maximize and Close in RustCord's title bar. Tiling window managers (i3, sway, Hyprland and the like) arrange windows themselves, so there RustCord leaves them out unless this is on.": "Minimise, Maximise and Close in RustCord's title bar. Tiling window managers (i3, sway, Hyprland and the like) arrange windows themselves, so there RustCord leaves them out unless this is on.",
   "Most Relevant": "Most Relevant",
   "New Message in the channel I'm currently reading": "New Message in the channel I’m currently reading",
   "Newest": "Newest",
