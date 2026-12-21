@@ -60,7 +60,7 @@
     "f5Text": "Les menus et paramètres de RustCord dans les 32 langues de Discord, selon la langue de votre compte.",
     "privacyTitle1": "Aucune télémétrie.",
     "privacyTitle2": "Vérifiez chaque téléchargement.",
-    "termLabel": "Un terminal vérifie RustCordSetup-0.4.51.exe avec GitHub CLI : vérification réussie",
+    "termLabel": "Un terminal vérifie RustCordSetup-{version}.exe avec GitHub CLI : vérification réussie",
     "check1": "**Aucune télémétrie.** RustCord n'en envoie aucune et n'appelle pas les points de suivi de Discord.",
     "check2": "**Votre connexion reste à vous.** Le token est conservé dans le Gestionnaire d'identification Windows, le trousseau de votre bureau ou le trousseau macOS, et n'est envoyé qu'à discord.com.",
     "check3": "**La page de connexion de Discord elle-même.** Mot de passe, 2FA, code QR et clés d'accès, fermée dès que vous êtes connecté.",

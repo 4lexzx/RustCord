@@ -60,7 +60,7 @@
     "f5Text": "RustCord's menus and settings in all 32 of Discord's languages, following your account's language.",
     "privacyTitle1": "No telemetry.",
     "privacyTitle2": "Check every download.",
-    "termLabel": "A terminal checking RustCordSetup-0.4.51.exe with the GitHub CLI: verification succeeded",
+    "termLabel": "A terminal checking RustCordSetup-{version}.exe with the GitHub CLI: verification succeeded",
     "check1": "**No telemetry.** RustCord sends none and doesn't call Discord's tracking endpoints.",
     "check2": "**Your login stays yours.** The token is kept in Windows Credential Manager, your desktop's keyring or the macOS Keychain, and only ever goes to discord.com.",
     "check3": "**Discord's own login page.** Password, 2FA, QR code and passkeys, closed as soon as you're in.",

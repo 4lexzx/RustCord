@@ -1,5 +1,6 @@
-// rustcord.app: picks the visitor's download, keeps the star count live, and runs the
-// hero motion and the download page's Stable/Beta switch. Everything works without it.
+// rustcord.app: picks the visitor's download, keeps the star count and release numbers
+// live, and runs the hero motion and the download page's Stable/Beta switch. Everything
+// works without it.
 (() => {
   const root = document.documentElement;
   const lang = root.lang || "en";
@@ -158,8 +159,32 @@
     update();
   }
 
-  // ---------------------------------------------------------- download page
+  // ---------------------------------------------------------- newest release
+  // Other pages show the newest full release as it was at build time; when GitHub has a
+  // newer one, its numbers replace them.
   const page = document.getElementById("dl");
+  if (!page && document.querySelector("[data-version], [data-tag], [data-file]")) {
+    fetch("/api/releases")
+      .then((response) => (response.ok ? response.json() : null))
+      .then((fresh) => {
+        const release = fresh && fresh.stable;
+        if (!release || !/^v\d+\.\d+\.\d+$/.test(release.tag) || !release.files) return;
+        const tags = [...document.querySelectorAll("[data-tag]")];
+        const versions = [...document.querySelectorAll("[data-version]")];
+        if (tags.every((e) => e.textContent === release.tag) && versions.every((e) => e.textContent === release.version)) return;
+        for (const element of versions) element.textContent = release.version;
+        for (const element of tags) element.textContent = release.tag;
+        for (const element of document.querySelectorAll("[data-file]")) {
+          const name = release.files[element.dataset.file];
+          if (typeof name === "string") element.textContent = name;
+        }
+        // The checksums shown are the built release's.
+        for (const element of document.querySelectorAll("[data-build-only]")) element.hidden = true;
+      })
+      .catch(() => {});
+  }
+
+  // ---------------------------------------------------------- download page
   if (!page) return;
 
   // The visitor's system first, marked.

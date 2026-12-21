@@ -60,7 +60,7 @@
     "f5Text": "RustCords Menüs und Einstellungen in allen 32 Sprachen von Discord, passend zur Sprache deines Kontos.",
     "privacyTitle1": "Keine Telemetrie.",
     "privacyTitle2": "Prüfe jeden Download.",
-    "termLabel": "Ein Terminal prüft RustCordSetup-0.4.51.exe mit der GitHub CLI: Überprüfung erfolgreich",
+    "termLabel": "Ein Terminal prüft RustCordSetup-{version}.exe mit der GitHub CLI: Überprüfung erfolgreich",
     "check1": "**Keine Telemetrie.** RustCord sendet keine und ruft Discords Tracking-Endpunkte nicht auf.",
     "check2": "**Deine Anmeldung bleibt deine.** Das Token liegt in der Windows-Anmeldeinformationsverwaltung, im Schlüsselbund deines Desktops oder im macOS-Schlüsselbund und geht ausschließlich an discord.com.",
     "check3": "**Discords eigene Anmeldeseite.** Passwort, 2FA, QR-Code und Passkeys, geschlossen, sobald du angemeldet bist.",

@@ -60,7 +60,7 @@
     "f5Text": "RustCord의 메뉴와 설정은 Discord의 32개 언어를 모두 지원하며, 계정의 언어 설정을 따릅니다.",
     "privacyTitle1": "텔레메트리 없음.",
     "privacyTitle2": "모든 다운로드를 검증하세요.",
-    "termLabel": "GitHub CLI로 RustCordSetup-0.4.51.exe를 확인하는 터미널: 검증 성공",
+    "termLabel": "GitHub CLI로 RustCordSetup-{version}.exe를 확인하는 터미널: 검증 성공",
     "check1": "**텔레메트리 없음.** RustCord는 텔레메트리를 전혀 보내지 않으며, Discord의 추적 엔드포인트도 호출하지 않습니다.",
     "check2": "**로그인 정보는 내 것으로.** 토큰은 Windows 자격 증명 관리자, 데스크톱의 키링 또는 macOS 키체인에 보관되며, discord.com으로만 전송됩니다.",
     "check3": "**Discord 공식 로그인 페이지.** 비밀번호, 2단계 인증, QR 코드, 패스키를 지원하며, 로그인이 끝나면 바로 닫힙니다.",

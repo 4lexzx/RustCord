@@ -18,7 +18,7 @@ import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { RELEASES_URL, REPO_URL, assetUrl, releases, stars } from "./lib/github.js";
+import { REPO, RELEASES_URL, REPO_URL, assetUrl, releases, stars } from "./lib/github.js";
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
 const SRC = join(ROOT, "src");
@@ -129,7 +129,8 @@ function render(template, context) {
       case "a": {
         const text = context.messages[arg];
         if (text === undefined) throw new Error(`no message "${arg}"`);
-        return kind === "t" ? inline(text, context.values, context.links) : plain(text);
+        // (An attribute gets the build's version; its other placeholders are app.js's.)
+        return kind === "t" ? inline(text, context.values, context.links) : plain(text).replaceAll("{version}", escapeHtml(context.vars.version));
       }
       case "href":
         return localizedHref(context.locale, arg);
@@ -249,7 +250,37 @@ async function loadData(offline) {
     return JSON.parse(readFileSync(previous, "utf8"));
   }
   const [channels, starCount] = await Promise.all([releases(), stars()]);
-  return { releases: channels, stars: starCount.stars };
+  return { releases: channels, stars: starCount.stars, verify: await verifyDetails(channels.stable) };
+}
+
+// The Windows setup's checksum and the commit its tag points at, for the home page's
+// "gh release verify-asset" terminal. Null when GitHub can't say: the lines are left out.
+async function verifyDetails(stable) {
+  const headers = { "User-Agent": "rustcord-site-build" };
+  const ok = (response) => (response.ok ? response : Promise.reject(new Error(`${response.status} ${response.url}`)));
+  try {
+    const [sum, commit] = await Promise.all([
+      fetch(`${RELEASES_URL}/download/${stable.tag}/${stable.files.windows}.sha256`, { headers }).then(ok).then((r) => r.text()),
+      fetch(`https://api.github.com/repos/${REPO}/commits/${stable.tag}`, { headers }).then(ok).then((r) => r.json()),
+    ]);
+    const digest = /^[0-9a-f]{64}\b/i.exec(sum.trim());
+    if (!digest || !/^[0-9a-f]{40}$/.test(commit.sha)) throw new Error("unexpected checksum or commit");
+    return { tag: stable.tag, digest: digest[0].toLowerCase(), commit: commit.sha };
+  } catch (error) {
+    console.log(`verify details for ${stable.tag} left out: ${error.message}`);
+    return null;
+  }
+}
+
+// The terminal's checksum lines, while they belong to the release shown (app.js hides
+// them when a newer release replaces the build's numbers).
+function verifyLines(stable, verify) {
+  if (!verify || verify.tag !== stable.tag) return "";
+  return (
+    `<span data-build-only>Calculated digest for ${escapeHtml(stable.files.windows)}:\n` +
+    `  sha256:${verify.digest.slice(0, 34)}…\n` +
+    `Resolved tag ${escapeHtml(stable.tag)} to sha1:${verify.commit.slice(0, 12)}…\n</span>`
+  );
 }
 
 // ---------------------------------------------------------------- build
@@ -369,7 +400,7 @@ async function main() {
           fileLinux: stable.files.linux,
           fileMacos: stable.files.macos,
         },
-        raw: { languageMenu, alternates, content: "" },
+        raw: { languageMenu, alternates, verifyDetails: verifyLines(stable, data.verify), content: "" },
       };
       context.raw.content = render(template, context);
       const html = render(layout, context);

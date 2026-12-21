@@ -60,7 +60,7 @@
     "f5Text": "Menu i ustawienia RustCorda we wszystkich 32 językach Discorda, zgodnie z językiem Twojego konta.",
     "privacyTitle1": "Bez telemetrii.",
     "privacyTitle2": "Sprawdź każdy plik.",
-    "termLabel": "Terminal sprawdzający RustCordSetup-0.4.51.exe za pomocą GitHub CLI: weryfikacja zakończona powodzeniem",
+    "termLabel": "Terminal sprawdzający RustCordSetup-{version}.exe za pomocą GitHub CLI: weryfikacja zakończona powodzeniem",
     "check1": "**Bez telemetrii.** RustCord nic nie wysyła i nie wywołuje śledzących endpointów Discorda.",
     "check2": "**Twoje dane logowania zostają u Ciebie.** Token jest przechowywany w Menedżerze poświadczeń Windows, w magazynie kluczy środowiska pulpitu lub w pęku kluczy macOS i trafia wyłącznie do discord.com.",
     "check3": "**Strona logowania samego Discorda.** Hasło, 2FA, kod QR i klucze dostępu, a po zalogowaniu strona od razu się zamyka.",

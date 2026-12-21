@@ -60,7 +60,7 @@
     "f5Text": "RustCord 的菜单和设置支持 Discord 的全部 32 种语言，并跟随你账号的语言设置。",
     "privacyTitle1": "没有遥测。",
     "privacyTitle2": "每个下载都可验证。",
-    "termLabel": "终端正在用 GitHub CLI 验证 RustCordSetup-0.4.51.exe：验证成功",
+    "termLabel": "终端正在用 GitHub CLI 验证 RustCordSetup-{version}.exe：验证成功",
     "check1": "**没有遥测。** RustCord 不发送任何遥测数据，也不调用 Discord 的跟踪端点。",
     "check2": "**你的登录信息只属于你。** 令牌保存在 Windows 凭据管理器、桌面环境的密钥环或 macOS 钥匙串中，只会发送到 discord.com。",
     "check3": "**Discord 自己的登录页面。** 支持密码、双重验证、二维码和通行密钥，登录完成后立即关闭。",
