@@ -4248,6 +4248,10 @@ pub fn mic_meter(ui: &mut Ui, level_db: f32, threshold_db: f32, width: f32) {
 /// RustCord community"; the button is hidden while this is empty).
 const COMMUNITY_INVITE: &str = "TgKP2PYwc8";
 
+/// Who made RustCord, shown in About. Never translated: it is a credit, word for word.
+const CREDIT: &str = "RustCord by VRonGitHub";
+const COPYRIGHT: &str = "Copyright \u{a9} 2026 VRonGitHub and contributors";
+
 impl RustCord {
     fn about_tab(&mut self, ui: &mut Ui, t: &Theme) {
         ui.horizontal(|ui| {
@@ -4279,6 +4283,8 @@ impl RustCord {
         ui.label(
             RichText::new(crate::i18n::tr("Unofficial and not endorsed by Discord. Third-party clients are against Discord's Terms of Service; use at your own risk.")).color(t.text_muted),
         );
+        divider(ui, t);
+        license_section(ui, t);
         divider(ui, t);
         subheading(ui, t, "Updates");
         let installed = self.updater.as_ref().is_some_and(|u| u.installs());
@@ -4337,6 +4343,19 @@ impl RustCord {
                 updater.check_now();
             }
         }
+    }
+}
+
+/// Settings → About: the credit, the copyright notice and the licence.
+fn license_section(ui: &mut Ui, t: &Theme) {
+    use crate::updater::{LICENSE_PAGE, REPO_PAGE};
+    subheading(ui, t, "License");
+    ui.label(RichText::new(CREDIT).font(bold_font(14.0)).color(t.header_primary));
+    ui.hyperlink_to(REPO_PAGE, REPO_PAGE);
+    ui.label(RichText::new(COPYRIGHT).size(14.0).color(t.text_muted));
+    ui.add_space(12.0);
+    if secondary_button(ui, t, "View License").clicked() {
+        ui.ctx().open_url(egui::OpenUrl::new_tab(LICENSE_PAGE));
     }
 }
 
