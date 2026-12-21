@@ -841,8 +841,14 @@ impl RustCord {
                             }
                         }
                     }
-                    // The text after the pills, and Discord's "+2 more" after it.
-                    let room = ui.available_width().max(40.0);
+                    // The text after the pills, and Discord's "+2 more" after it:
+                    // on the pills' row while the hint fits beside them. (In a
+                    // wrapping row egui's available_width() is a whole row, which
+                    // always put this on a second row and doubled the box.)
+                    let hint = if d.tail.is_empty() { trailing_hint(&defs, &d.options) } else { None };
+                    let need = hint.as_ref().map_or(40.0, |h| ui.painter().layout_no_wrap(h.clone(), FontId::proportional(16.0), t.text_muted).size().x + 16.0);
+                    let left = ui.available_size_before_wrap().x;
+                    let room = if left >= need { left } else { ui.available_width() }.max(40.0);
                     let out = ui.add(
                         TextEdit::singleline(&mut d.tail)
                             .id(tail_id(ch))
@@ -856,10 +862,8 @@ impl RustCord {
                     if out.has_focus() {
                         keep_keys(ui, tail_id(ch));
                     }
-                    if d.tail.is_empty() {
-                        if let Some(hint) = trailing_hint(&defs, &d.options) {
-                            ui.painter().text(pos2(out.rect.left() + 6.0, out.rect.center().y), Align2::LEFT_CENTER, hint, FontId::proportional(16.0), t.text_muted);
-                        }
+                    if let Some(hint) = hint {
+                        ui.painter().text(pos2(out.rect.left() + 6.0, out.rect.center().y), Align2::LEFT_CENTER, hint, FontId::proportional(16.0), t.text_muted);
                     }
                     tail_resp = Some(out);
                 });
