@@ -29,7 +29,7 @@ use objc2_app_kit::{
     NSTrackingAreaOptions, NSWindow, NSWindowAnimationBehavior, NSWindowCollectionBehavior, NSWindowStyleMask, NSWorkspace, NSWorkspaceDidActivateApplicationNotification,
 };
 use objc2_core_foundation::{CFData, CFRetained};
-use objc2_core_graphics::{kCGColorSpaceSRGB, CGBitmapInfo, CGColorRenderingIntent, CGColorSpace, CGDataProvider, CGImage, CGImageAlphaInfo};
+use objc2_core_graphics::{kCGColorSpaceSRGB, CGBitmapInfo, CGColorRenderingIntent, CGColorSpace, CGDataProvider, CGImage, CGImageAlphaInfo, CGImageByteOrderInfo};
 use objc2_foundation::{NSBundle, NSNotification, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -464,7 +464,7 @@ fn image(pixels: &[u8], width: usize, height: usize) -> Option<CFRetained<CGImag
     let provider = CGDataProvider::with_cf_data(Some(&data))?;
     // SAFETY: An immutable constant.
     let space = CGColorSpace::with_name(Some(unsafe { kCGColorSpaceSRGB }))?;
-    let info = CGBitmapInfo(CGImageAlphaInfo::PremultipliedFirst.0) | CGBitmapInfo::ByteOrder32Little;
+    let info = CGBitmapInfo(CGImageAlphaInfo::PremultipliedFirst.0 | CGImageByteOrderInfo::Order32Little.0);
     // SAFETY: `height` rows of `width` 4-byte pixels; no decode array.
     unsafe { CGImage::new(width, height, 8, 32, width * 4, Some(&space), info, Some(&provider), std::ptr::null(), false, CGColorRenderingIntent::RenderingIntentDefault) }
 }
@@ -521,10 +521,11 @@ define_class!(
         fn perform_key_equivalent(&self, event: &NSEvent) -> bool {
             // (Cmd+C, Cmd+V and the like come here first, before the Edit menu.)
             if self.ivars().wants_keys.get() && forward(self, event) {
-                return true;
+                true
+            } else {
+                // SAFETY: NSWindow's own.
+                unsafe { msg_send![super(self), performKeyEquivalent: event] }
             }
-            // SAFETY: NSWindow's own.
-            unsafe { msg_send![super(self), performKeyEquivalent: event] }
         }
 
         #[unsafe(method(resignKeyWindow))]

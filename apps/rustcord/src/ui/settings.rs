@@ -535,7 +535,6 @@ fn marks_slider(ui: &mut Ui, t: &Theme, title: &str, desc: &str, marks: &[&str],
 
 /// Game Overlay > Voice Widget > Max Users Displayed: Discord's slider from
 /// Off to 25, marked every 5. Returns the number picked, when it changed.
-#[cfg(windows)]
 fn users_slider(ui: &mut Ui, t: &Theme, at: u32) -> Option<u32> {
     const MAX: u32 = 25;
     ui.label(RichText::new(crate::i18n::tr("Max Users Displayed")).font(crate::style::medium(16.0)).color(t.header_primary));

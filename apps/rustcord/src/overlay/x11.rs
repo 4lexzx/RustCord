@@ -211,7 +211,8 @@ pub fn game_info(window: isize) -> Option<(String, String)> {
 
 fn property32(conn: &RustConnection, window: Window, property: xp::Atom, kind: xp::Atom) -> Option<Vec<u32>> {
     let reply = conn.get_property(false, window, property, kind, 0, 64).ok()?.reply().ok()?;
-    Some(reply.value32()?.collect())
+    let values = reply.value32()?.collect();
+    Some(values)
 }
 
 fn property8(conn: &RustConnection, window: Window, property: xp::Atom, kind: xp::Atom) -> Option<Vec<u8>> {
