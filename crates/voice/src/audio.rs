@@ -474,11 +474,16 @@ fn worker(
             }
             // (The mic test ignores Push to Talk: it shows what your microphone picks up.)
             let threshold = if loopback { crate::settings::send_threshold_db() } else { crate::settings::call_threshold_db() };
-            // Automatic sensitivity (voice activity, not Push to Talk): speech opens the
-            // gate whatever its level and other sound doesn't, like Discord's automatic
-            // mode. (-80 is the gate's floor; i16::MIN would mean Push to Talk held.)
-            let threshold = if crate::settings::automatic_sensitivity() && (loopback || !crate::settings::push_to_talk_on()) {
-                if processing.speech() { -80 } else { i16::MAX }
+            // Push to Talk sends what the key is held for (its i16::MIN and i16::MAX stay
+            // as they are). Otherwise, with Voice Isolation, only speech opens the gate:
+            // above the input sensitivity, or above the gate's floor (-80) with
+            // automatic sensitivity.
+            let ptt = !loopback && matches!(threshold, i16::MIN | i16::MAX);
+            let speech = if ptt { None } else { processing.isolation_speech() };
+            let threshold = if ptt {
+                threshold
+            } else if speech.is_some() && crate::settings::automatic_sensitivity() {
+                -80
             } else {
                 threshold.saturating_add(raised.round() as i16)
             };
@@ -487,9 +492,9 @@ fn worker(
             // after "Listen to Microphone" and the meters, which are your own voice; and after
             // the send gate, so it goes out whatever the input sensitivity or Push to Talk
             // say while the microphone itself only goes where the gate lets it.
-            if sounds.mix_after_gate(&mut active.send_gate, &mut frame, threshold) {
+            if sounds.mix_after_gate(&mut active.send_gate, &mut frame, threshold, speech) {
                 let lead = active.send_gate.take_lead();
-                for mut frame in lead.into_iter().chain([frame]) {
+                for mut frame in lead.iter().copied().chain([frame]) {
                     if loopback {
                         crate::settings::scale(&mut frame, speaker);
                         let _ = active.output.push(frame);
