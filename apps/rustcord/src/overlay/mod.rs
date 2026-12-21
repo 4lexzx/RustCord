@@ -426,8 +426,8 @@ impl RustCord {
     /// A picture for the overlay (`round` for avatars), asked for if it isn't there yet.
     fn overlay_image(&mut self, url: String, px: u32, round: bool) -> ImageKey {
         let key = image_key(&url, px);
-        if !self.overlay.images.contains_key(&key) {
-            self.overlay.images.insert(key, Some(false));
+        if let std::collections::hash_map::Entry::Vacant(slot) = self.overlay.images.entry(key) {
+            slot.insert(Some(false));
             self.overlay.pending.push((key, url, px, round));
         }
         key
@@ -774,7 +774,12 @@ mod tests {
             notices,
         };
         let (w, h) = (1280usize, 720usize);
-        for (name, unlocked, panel) in [("locked", false, false), ("unlocked", true, false), ("panel", true, true), ("typing", true, false)] {
+        // ("right": the voice widget dragged to the right edge, its rows lined up there.)
+        for (name, unlocked, panel) in [("locked", false, false), ("unlocked", true, false), ("panel", true, true), ("typing", true, false), ("right", true, false)] {
+            let mut model = model.clone();
+            if name == "right" {
+                model.layout.voice.right = true;
+            }
             let ctx = egui::Context::default();
             crate::style::install_fonts(&ctx);
             ctx.tessellation_options_mut(|o| o.feathering_size_in_pixels = 1.0 - 1.0e-6);
@@ -783,9 +788,10 @@ mod tests {
             state.panel = panel;
             let mut textures = raster::Textures::default();
             let mut out = ui::Output::default();
-            // A few frames: areas size themselves on their first.
+            // Enough frames for areas to size themselves (on their first)
+            // and fade in (egui counts 1/60 s a frame here).
             let mut full = None;
-            for _ in 0..3 {
+            for _ in 0..10 {
                 let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(w as f32, h as f32))), ..Default::default() };
                 let image = |_: ImageKey| None;
                 let typing = name == "typing";

@@ -113,19 +113,16 @@ pub fn draw(primitives: &[ClippedPrimitive], textures: &Textures, ppp: f32, targ
     let [ox, oy] = target.origin;
     for p in primitives {
         let Primitive::Mesh(mesh) = &p.primitive else { continue };
-        // The clip rectangle in the target's pixels, as egui's GL painter rounds it.
+        // The clip rectangle in the target's pixels, as egui's GL painter rounds
+        // it (saturating: an unbounded one, `Rect::EVERYTHING`, is infinite).
         let c = p.clip_rect;
-        let clip = [
-            ((c.min.x * ppp).round() as i32 - ox).max(0),
-            ((c.min.y * ppp).round() as i32 - oy).max(0),
-            ((c.max.x * ppp).round() as i32 - ox).min(target.width as i32),
-            ((c.max.y * ppp).round() as i32 - oy).min(target.height as i32),
-        ];
+        let px = |v: f32, o: i32| ((v * ppp).round() as i32).saturating_sub(o);
+        let clip = [px(c.min.x, ox).max(0), px(c.min.y, oy).max(0), px(c.max.x, ox).min(target.width as i32), px(c.max.y, oy).min(target.height as i32)];
         if clip[0] >= clip[2] || clip[1] >= clip[3] {
             continue;
         }
         let Some(texture) = textures.map.get(&mesh.texture_id) else { continue };
-        for tri in mesh.indices.chunks_exact(3) {
+        for tri in mesh.indices.as_chunks::<3>().0 {
             let v = |i: u32| mesh.vertices.get(i as usize);
             let (Some(a), Some(b), Some(c)) = (v(tri[0]), v(tri[1]), v(tri[2])) else { continue };
             triangle(target, clip, texture, ppp, [a, b, c]);
@@ -359,7 +356,8 @@ fn blend(dst: &mut [u8], src: [u8; 4]) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use eframe::egui::epaint::{Color32, ColorImage, ImageDelta, Mesh, Pos2, Rect, TextureOptions};
+    use eframe::egui::epaint::{Color32, ColorImage, ImageDelta, Mesh, Pos2, Rect};
+    use eframe::egui::TextureOptions;
 
     fn textures_with_white() -> Textures {
         let mut t = Textures::default();

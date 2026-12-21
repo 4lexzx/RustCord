@@ -1033,9 +1033,11 @@ static FRONT_GAME: AtomicIsize = AtomicIsize::new(0);
 static WAKE: OnceLock<egui::Context> = OnceLock::new();
 static RULES: Mutex<Rules> = Mutex::new(Rules { games: Vec::new(), off: Vec::new() });
 
+/// A window that came to the front: ((window, process), its program's lower-case path).
+type Program = ((isize, u32), Option<String>);
+
 thread_local! {
-    /// Program paths of windows that came to the front: ((window, process), lower-case path).
-    static PROGRAMS: RefCell<Vec<((isize, u32), Option<String>)>> = const { RefCell::new(Vec::new()) };
+    static PROGRAMS: RefCell<Vec<Program>> = const { RefCell::new(Vec::new()) };
 }
 
 /// Which programs are games for the overlay, from Registered Games and game

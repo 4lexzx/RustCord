@@ -142,22 +142,17 @@ fn shell(ctx: &egui::Context, state: &mut State, input: &Input, out: &mut Output
     });
 
     // Widgets, Hide All and Reset Default Layout, then the close button with
-    // the lock shortcut under it.
+    // the lock shortcut under it. (Left to right: an area held by its right
+    // edge takes its size from what's in it, and a right-to-left layout's
+    // groups spread over all the width they're given.) The Widgets panel
+    // opens under the three buttons, clear of the shortcut.
+    let mut buttons = Rect::NOTHING;
     egui::Area::new(Id::new("overlay_bar")).order(Order::Foreground).pivot(Align2::RIGHT_TOP).fixed_pos(pos2(screen.right() - 24.0, screen.top() + 24.0)).show(ctx, |ui| {
-        ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
+        ui.with_layout(Layout::left_to_right(Align::Min), |ui| {
             ui.spacing_mut().item_spacing = vec2(8.0, 4.0);
-            ui.vertical(|ui| {
-                ui.spacing_mut().item_spacing.y = 4.0;
-                if round_button(ui, icon::CLOSE, tr("Close")).clicked() {
-                    out.lock = true;
-                }
-                keycaps_pill(ui, &input.model.keybind);
-            });
-            ui.add_space(8.0);
-            if text_button(ui, REFRESH, tr("Reset Default Layout"), false).clicked() {
-                let mut layout = state.layout;
-                layout.reset_places();
-                set_layout(state, out, layout);
+            let widgets = text_button(ui, icon::APPS, tr("Widgets"), state.panel);
+            if widgets.clicked() {
+                state.panel = !state.panel;
             }
             if text_button(ui, icon::EYE_SLASH, tr("Hide All"), false).clicked() {
                 let mut layout = state.layout;
@@ -166,14 +161,27 @@ fn shell(ctx: &egui::Context, state: &mut State, input: &Input, out: &mut Output
                 }
                 set_layout(state, out, layout);
             }
-            if text_button(ui, icon::APPS, tr("Widgets"), state.panel).clicked() {
-                state.panel = !state.panel;
+            let reset = text_button(ui, REFRESH, tr("Reset Default Layout"), false);
+            if reset.clicked() {
+                let mut layout = state.layout;
+                layout.reset_places();
+                set_layout(state, out, layout);
             }
+            buttons = widgets.rect.union(reset.rect);
+            ui.add_space(8.0);
+            let column = keycaps_size(ui, &input.model.keybind).x.max(48.0);
+            ui.allocate_ui_with_layout(vec2(column, 80.0), Layout::top_down(Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.y = 4.0;
+                if round_button(ui, icon::CLOSE, tr("Close")).clicked() {
+                    out.lock = true;
+                }
+                keycaps_pill(ui, &input.model.keybind);
+            });
         });
     });
 
     if state.panel {
-        widgets_panel(ctx, state, out, screen);
+        widgets_panel(ctx, state, out, buttons.right_bottom() + vec2(0.0, 8.0));
     } else if Kind::ALL.iter().all(|k| !state.layout.get(*k).on) {
         egui::Area::new(Id::new("overlay_empty")).order(Order::Middle).pivot(Align2::CENTER_CENTER).fixed_pos(screen.center()).show(ctx, |ui| {
             ui.set_max_width(360.0);
@@ -192,9 +200,9 @@ fn shell(ctx: &egui::Context, state: &mut State, input: &Input, out: &mut Output
     }
 }
 
-/// The Widgets panel: each widget with a switch.
-fn widgets_panel(ctx: &egui::Context, state: &mut State, out: &mut Output, screen: Rect) {
-    egui::Area::new(Id::new("overlay_widgets_panel")).order(Order::Foreground).pivot(Align2::RIGHT_TOP).fixed_pos(pos2(screen.right() - 24.0, screen.top() + 24.0 + 48.0 + 8.0)).show(ctx, |ui| {
+/// The Widgets panel, its top right corner at `corner`: each widget with a switch.
+fn widgets_panel(ctx: &egui::Context, state: &mut State, out: &mut Output, corner: Pos2) {
+    egui::Area::new(Id::new("overlay_widgets_panel")).order(Order::Foreground).pivot(Align2::RIGHT_TOP).fixed_pos(corner).constrain(true).show(ctx, |ui| {
         egui::Frame::none()
             .fill(SURFACE)
             .stroke(Stroke::new(1.0_f32, BORDER))
@@ -426,8 +434,14 @@ fn voice_widget(ui: &mut Ui, input: &Input, flipped: bool, out: &mut Output) {
         return;
     };
     let size = if model.large_avatars { 32.0 } else { 24.0 };
-    let align = if flipped { Align::Max } else { Align::Min };
-    ui.with_layout(Layout::top_down(align), |ui| {
+    // On the right, the rows line up on their right edge, in a column as
+    // wide as the widest row was last frame: an area held by its right edge
+    // takes its size from what's in it, and right-aligned rows would spread
+    // it over all the width they're given.
+    let column_id = ui.id().with("overlay_voice_column");
+    let column = ui.data(|d| d.get_temp::<f32>(column_id)).unwrap_or(0.0);
+    let mut widest = 0.0f32;
+    let body = |ui: &mut Ui| {
         ui.spacing_mut().item_spacing.y = 8.0;
         for m in rows {
             let opacity = if input.unlocked {
@@ -467,11 +481,8 @@ fn voice_widget(ui: &mut Ui, input: &Input, flipped: bool, out: &mut Output) {
                     });
                 }
             };
-            if flipped {
-                ui.with_layout(Layout::right_to_left(Align::Center), row);
-            } else {
-                ui.horizontal(row);
-            }
+            let r = if flipped { ui.with_layout(Layout::right_to_left(Align::Center), row).response } else { ui.horizontal(row).response };
+            widest = widest.max(r.rect.width());
         }
         if extra > 0 {
             let row = |ui: &mut Ui| {
@@ -484,13 +495,19 @@ fn voice_widget(ui: &mut Ui, input: &Input, flipped: bool, out: &mut Output) {
                     ui.label(egui::RichText::new(trf("{count} others in voice", &[("count", &extra)])).font(medium(12.0)).color(TEXT_DEFAULT));
                 });
             };
-            if flipped {
-                ui.with_layout(Layout::right_to_left(Align::Center), row);
-            } else {
-                ui.horizontal(row);
-            }
+            let r = if flipped { ui.with_layout(Layout::right_to_left(Align::Center), row).response } else { ui.horizontal(row).response };
+            widest = widest.max(r.rect.width());
         }
-    });
+    };
+    if flipped {
+        ui.allocate_ui_with_layout(vec2(column, 0.0), Layout::top_down(Align::Max), body);
+        if (widest - column).abs() > 0.5 {
+            ui.data_mut(|d| d.insert_temp(column_id, widest));
+            ui.ctx().request_repaint();
+        }
+    } else {
+        ui.with_layout(Layout::top_down(Align::Min), body);
+    }
 }
 
 /// The Quick Actions widget: your call's status, then mute, deafen,
@@ -668,7 +685,7 @@ fn chat(ui: &mut Ui, state: &mut State, input: &Input, out: &mut Output) {
         ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
         chat_header(ui, c, out);
         ui.painter().hline(ui.min_rect().x_range(), ui.min_rect().bottom(), Stroke::new(1.0_f32, BORDER));
-        egui::ScrollArea::vertical().id_salt(("overlay_chat", c.channel.0)).drag_to_scroll(false).stick_to_bottom(true).auto_shrink([false, false]).max_height(300.0).min_scrolled_height(300.0).show(
+        crate::ui::scroll::vertical().id_salt(("overlay_chat", c.channel.0)).drag_to_scroll(false).stick_to_bottom(true).auto_shrink([false, false]).max_height(300.0).min_scrolled_height(300.0).show(
             ui,
             |ui| {
                 ui.add_space(8.0);
@@ -730,7 +747,7 @@ fn message_box(ui: &mut Ui, state: &mut State, input: &Input, c: &Chat, out: &mu
         ui.memory_mut(|m| m.surrender_focus(id));
     }
     egui::Frame::none().fill(WHITE_8).stroke(Stroke::new(1.0_f32, BORDER)).rounding(8.0).inner_margin(egui::Margin::symmetric(12.0, 10.0)).show(ui, |ui| {
-        egui::ScrollArea::vertical().id_salt(("overlay_chat_box_scroll", c.channel.0)).max_height(120.0).stick_to_bottom(true).show(ui, |ui| {
+        crate::ui::scroll::vertical().id_salt(("overlay_chat_box_scroll", c.channel.0)).drag_to_scroll(false).max_height(120.0).stick_to_bottom(true).show(ui, |ui| {
             ui.add(
                 egui::TextEdit::multiline(&mut state.draft)
                     .id(id)
@@ -899,11 +916,15 @@ fn small_button(ui: &mut Ui, glyph: &str, tip: &str, on: bool) -> egui::Response
 
 /// The lock shortcut under the close button.
 fn keycaps_pill(ui: &mut Ui, keys: &[String]) {
-    let text = keys.join(" + ");
-    let galley = ui.painter().layout_no_wrap(text, bold_font(12.0), TEXT_STRONG);
-    let (r, _) = ui.allocate_exact_size(vec2(48.0f32.max(galley.size().x + 8.0), galley.size().y + 4.0), Sense::hover());
+    let galley = ui.painter().layout_no_wrap(keys.join(" + "), bold_font(12.0), TEXT_STRONG);
+    let (r, _) = ui.allocate_exact_size(keycaps_size(ui, keys), Sense::hover());
     ui.painter().rect(r, 8.0, SHADE, Stroke::new(1.0_f32, BORDER));
     ui.painter().galley(r.center() - galley.size() / 2.0, galley, TEXT_STRONG);
+}
+
+fn keycaps_size(ui: &Ui, keys: &[String]) -> Vec2 {
+    let size = ui.painter().layout_no_wrap(keys.join(" + "), bold_font(12.0), TEXT_STRONG).size();
+    vec2(48.0f32.max(size.x + 8.0), size.y + 4.0)
 }
 
 /// A sentence with "{keybind}" in it, the keys drawn as keycaps.
