@@ -2640,8 +2640,12 @@ impl RustCord {
         }
         // Message Requests, Nitro, Shop and Quests: in-app pages. (Discord
         // calls Nitro "Nitro Home" for those who have it, not Basic.)
+        // Message Requests is only there while someone's request (or one
+        // filtered as spam) waits, as in Discord, and stays while its page
+        // is open, so accepting the last one doesn't pull the row away.
         use crate::features::StorePage;
         let requests = self.pending_message_request_badge();
+        let any_request = requests > 0 || self.requests_open || self.store.channels.values().any(|c| c.is_message_request);
         let nitro = if self.has_tier2() { "Nitro Home" } else { "Nitro" };
         let mut open: Option<Option<StorePage>> = None;
         for (glyph, label, page, badge) in [
@@ -2650,6 +2654,9 @@ impl RustCord {
             (icon::SHOP, crate::i18n::tr("Shop"), Some(StorePage::Shop), 0),
             (icon::QUESTS, crate::i18n::tr("Quests"), Some(StorePage::Quests), 0),
         ] {
+            if page.is_none() && !any_request {
+                continue;
+            }
             let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), super::dense(40.0)), Sense::click());
             let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
             let inner = rect.shrink2(vec2(8.0, 1.0));
