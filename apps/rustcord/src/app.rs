@@ -777,11 +777,13 @@ pub struct RustCord {
     pub profiles: HashMap<(Id, Option<Id>), Result<discord::model::UserProfile, String>>,
     /// [`Self::profiles`] in the order they came, for [`PROFILES_KEPT`].
     profile_order: std::collections::VecDeque<(Id, Option<Id>)>,
-    /// What the RustCord registry said about people (the RustCord badge):
-    /// (joined, last seen) for RustCord users, its clock then, and when.
-    pub registry: HashMap<Id, (Option<(u64, u64)>, u64, Instant)>,
-    /// Seconds between hellos the registry last asked for: also how long its
-    /// answers are kept, and (doubled) how long someone counts as online.
+    /// What the RustCord registry said about people (the RustCord badge),
+    /// kept on disk between runs (`registry::Known`).
+    pub registry: HashMap<Id, crate::registry::Known>,
+    /// Since when [`Self::registry`] has answers not yet on disk.
+    registry_unsaved: Option<Instant>,
+    /// Seconds between hellos the registry last asked for: also how long a
+    /// RustCord user's answer is kept, and (doubled) how long they count as online.
     pub registry_every: u64,
     /// Users whose badge was wanted while drawing, and when each was last asked about.
     pub registry_wanted: std::cell::RefCell<Vec<Id>>,
@@ -1130,6 +1132,7 @@ impl RustCord {
             spotify_fresh: false,
             soundcloud_sent: None,
             registry: HashMap::new(),
+            registry_unsaved: None,
             registry_every: crate::registry::DEFAULT_EVERY,
             registry_wanted: Default::default(),
             registry_asked: HashMap::new(),
@@ -1891,6 +1894,7 @@ impl RustCord {
         self.rencord.external = Default::default();
         self.store = Store::default();
         self.registry.clear();
+        self.registry_unsaved = None;
         self.registry_asked.clear();
         self.registry_wanted.borrow_mut().clear();
         self.registry_for = None;
@@ -2448,7 +2452,8 @@ impl RustCord {
                 self.sync_rpc_presence();
             }
             Event::Registry(answer) => {
-                let at = Instant::now();
+                let at = now_ms() / 1000;
+                self.registry_unsaved.get_or_insert_with(Instant::now);
                 if answer.every.is_some() {
                     self.registry_every = crate::registry::every(answer.every);
                 }
@@ -3786,6 +3791,18 @@ impl RustCord {
         // (to take your badge down), never at start-up.
         let switched_off = restart && self.registry_sent.0 && !share;
         self.registry_sent = (share, invisible);
+        if switched_off {
+            // (What it said about others goes too.)
+            self.registry.clear();
+            self.registry_unsaved = None;
+            crate::cache::forget_registry(me);
+        } else if share && self.registry.is_empty() && !self.demo {
+            // Last run's answers: badges show at once, and people without one
+            // aren't asked about again until their answer is a day old.
+            if let Some(bytes) = crate::cache::load_registry(me) {
+                self.registry = crate::registry::decode_known(&bytes);
+            }
+        }
         if share || switched_off {
             self.backend.send(Command::Registry { me, share, invisible });
         }
@@ -3797,6 +3814,13 @@ impl RustCord {
         if self.registry_for.is_some() && self.registry_sent != (self.prefs.share_rustcord, self.registry_invisible()) {
             self.start_registry(true);
         }
+        // New answers go to disk a minute after the first, together.
+        if self.registry_unsaved.is_some_and(|t| t.elapsed() >= Duration::from_secs(60)) {
+            self.registry_unsaved = None;
+            if let (Some(me), true, false) = (self.registry_for, self.prefs.share_rustcord, self.demo) {
+                crate::cache::save_registry(me, &crate::registry::encode_known(&self.registry, now_ms() / 1000));
+            }
+        }
     }
 
     /// Invisible for the badge's "on RustCord now": the status picked in
@@ -3807,17 +3831,18 @@ impl RustCord {
 
     /// Whether `user` is a RustCord user: since when, and whether they're on
     /// it right now (they said hello within the last two hellos' time). The first
-    /// time (and when the answer has gone stale) the registry is asked, and
-    /// the badge shows once it answers.
+    /// time (and when the answer has gone stale, see `registry::fresh_for`)
+    /// the registry is asked, and the badge shows once it answers.
     pub fn rustcord_member(&self, user: Id) -> Option<crate::registry::Membership> {
+        let local = now_ms() / 1000;
         let known = self.registry.get(&user);
-        if !known.is_some_and(|(_, _, at)| at.elapsed().as_secs() < self.registry_every) {
+        if !known.is_some_and(|(row, _, at)| local.saturating_sub(*at) < crate::registry::fresh_for(row.is_some(), self.registry_every)) {
             self.registry_wanted.borrow_mut().push(user);
         }
         let (row, then, at) = known?;
         let (joined, seen) = (*row)?;
         // The service's clock, carried forward by how long ago it answered.
-        let now = then.saturating_add(at.elapsed().as_secs());
+        let now = then.saturating_add(local.saturating_sub(*at));
         Some(crate::registry::Membership { joined, online: now.saturating_sub(seen) <= crate::registry::online_for(self.registry_every) })
     }
 
