@@ -65,6 +65,7 @@ pub enum SettingsTab {
     Language,
     ActivityPrivacy,
     RegisteredGames,
+    GameOverlay,
     Connections,
     Developer,
     ProcessViewer,
@@ -3558,6 +3559,7 @@ impl RustCord {
                     "settings-billing" => SettingsTab::Billing,
                     "settings-activity" => SettingsTab::ActivityPrivacy,
                     "settings-games" => SettingsTab::RegisteredGames,
+                    "settings-overlay" => SettingsTab::GameOverlay,
                     "settings-appearance" => SettingsTab::Appearance,
                     "settings-themes" => SettingsTab::Themes,
                     "settings-plugins" => SettingsTab::Plugins,
@@ -5002,7 +5004,15 @@ impl RustCord {
         if sound && self.prefs.sounds_allowed() {
             self.audio.cue(crate::audio::Cue::Message, self.cue_volume());
         }
-        if reading || !self.prefs.desktop_notifications || self.prefs.streaming_hides(|p| p.streamer_no_notifications) {
+        if reading || self.prefs.streaming_hides(|p| p.streamer_no_notifications) {
+            return;
+        }
+        // In game, the overlay shows it (Game Overlay > Notifications > Messages).
+        #[cfg(windows)]
+        if self.overlay_message(guild, channel, author, who, text) {
+            return;
+        }
+        if !self.prefs.desktop_notifications {
             return;
         }
         let title = match guild.and_then(|g| self.store.guilds.get(&g)) {

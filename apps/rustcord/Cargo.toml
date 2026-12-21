@@ -140,7 +140,7 @@ windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_
     "Win32_UI_HiDpi",
     # The see-through window of the macOS UI theme (src/backdrop.rs).
     "Win32_UI_Controls",
-    # The in-game overlay: which app is in front, and what it is (src/overlay.rs).
+    # The in-game overlay: which app is in front, and what it is (src/overlay/win.rs).
     "Win32_UI_Accessibility", "Win32_System_Threading",
     # Which games are running, with Detect Running Games on (src/games.rs).
     "Win32_System_Diagnostics_ToolHelp"] }
