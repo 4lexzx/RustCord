@@ -1105,6 +1105,9 @@ pub struct Guild {
     pub verification_role_id: Option<Id>,
     /// Server Guide links to this channel from "Read the rules".
     pub rules_channel_id: Option<Id>,
+    /// Which messages Discord posts about the server (bits of what's off;
+    /// 8: "Wave to say hi" under a join message).
+    pub system_channel_flags: u64,
 }
 
 /// A server's own tag: the letters and the badge image hash.
@@ -1148,6 +1151,9 @@ impl Guild {
         }
         if let Some(n) = v["verification_level"].as_u64() {
             self.verification_level = n.min(4) as u8;
+        }
+        if let Some(flags) = v["system_channel_flags"].as_u64() {
+            self.system_channel_flags = flags;
         }
         if v.get("rules_channel_id").is_some() {
             self.rules_channel_id = Id::from_value(&v["rules_channel_id"]);
