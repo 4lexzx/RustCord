@@ -136,6 +136,25 @@ pub const SIDEBAR_MAX: f32 = 432.0;
 /// The channel list's default width.
 pub const SIDEBAR: f32 = SIDEBAR_DEFAULT - GUILD_BAR;
 pub const MEMBERS: f32 = 264.0;
+/// The split thread's grip (its width is kept under the same ID).
+fn split_grip_id() -> egui::Id {
+    egui::Id::new("thread_split_grip")
+}
+
+/// The grip on the split thread's edge (`edge`: the thread's panel), placed
+/// after the channel's contents so that it is on top of them, as in Discord:
+/// egui's own grip of a resizable panel lay under the channel, whose scroll
+/// bar ends at that edge and took the drag (the list scrolled instead).
+fn split_grip(ctx: &egui::Context, edge: Rect) {
+    let grab = ctx.style().interaction.resize_grab_radius_side;
+    let band = Rect::from_x_y_ranges(edge.left() - grab..=edge.left() + grab, edge.y_range());
+    let ui = Ui::new(ctx.clone(), egui::LayerId::background(), split_grip_id().with("ui"), egui::UiBuilder::new().max_rect(band));
+    let grip = ui.interact(band, split_grip_id(), Sense::drag());
+    if grip.hovered() || grip.dragged() {
+        ctx.set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+    }
+}
+
 /// The member list's slide in, started as it's opened.
 pub fn members_slide() -> egui::Id {
     egui::Id::new("members_slide")
@@ -509,6 +528,7 @@ impl RustCord {
         let guild_page = self.guild_page_active() && !full_page;
         // (The member list and the DM profile sit under the chat header, as in
         // Discord: see `chat_side_panel`.)
+        let mut split_edge = None;
         if full_page || self.onboarding_blocked().is_some() {
             // (Nothing beside an application's page or onboarding: not a
             // split thread of a server whose onboarding holds it back.)
@@ -529,10 +549,19 @@ impl RustCord {
             // "Open threads in split view": the thread beside its channel, as
             // in Discord: 450 px at least, leaving the channel 315.
             let most = (ctx.screen_rect().width() - 315.0).max(450.0);
-            SidePanel::right("thread_split")
-                .default_width(450.0)
-                .width_range(450.0..=most)
-                .resizable(true)
+            // Its edge is dragged with a grip of RustCord's own, placed over
+            // the channel (see `split_grip`); its last drag is read here so
+            // that the panel follows the pointer in the same frame.
+            let right = ctx.available_rect().right();
+            let mut width = ctx.data(|d| d.get_temp::<f32>(split_grip_id())).unwrap_or(450.0);
+            if let Some(p) = ctx.read_response(split_grip_id()).filter(|r| r.dragged()).and_then(|r| r.interact_pointer_pos()) {
+                width = right - p.x;
+            }
+            let width = width.clamp(450.0, most);
+            ctx.data_mut(|d| d.insert_temp(split_grip_id(), width));
+            let panel = SidePanel::right("thread_split")
+                .exact_width(width)
+                .resizable(false)
                 .show_separator_line(false)
                 .frame(Frame::none().fill(t.bg_primary))
                 .show(ctx, |ui| {
@@ -542,6 +571,7 @@ impl RustCord {
                         self.thread_panel = None;
                     }
                 });
+            split_edge = Some(panel.response.rect);
         }
         self.perf.add("right panel", start);
         let start = std::time::Instant::now();
@@ -565,6 +595,9 @@ impl RustCord {
                     self.chat_ui(ui)
                 }
             });
+        if let Some(edge) = split_edge {
+            split_grip(ctx, edge);
+        }
         self.perf.add("chat", start);
 
         // The refreshed layout's content panel: hairline border with a rounded
