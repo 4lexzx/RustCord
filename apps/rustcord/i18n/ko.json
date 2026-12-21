@@ -214,6 +214,7 @@
   "A network error has occurred.": "네트워크 오류가 발생했어요.",
   "A new channel will be created with the same permissions, user limit and bitrate as {channel}.": "{channel}와(과) 같은 권한, 최대 사용자 수와 비트레이트를 가진 새로운 채널이 생성돼요.",
   "A plain message box: emoji stay as text while you type and typing effects are off.": "단순한 메시지 입력창: 입력하는 동안 이모지는 텍스트로 남고 입력 효과는 꺼져요.",
+  "A plugin is a folder with two files: manifest.json and plugin.wasm (a WebAssembly module).": "플러그인은 manifest.json과 plugin.wasm(WebAssembly 모듈) 두 파일이 들어 있는 폴더입니다.",
   "A poll": "투표",
   "A see-through window, pill-shaped controls and a server list that magnifies like the Dock.": "투명한 창, 알약 모양의 컨트롤, Dock처럼 확대되는 서버 목록.",
   "A server has an upcoming event": "서버에 예정된 이벤트가 있어요",

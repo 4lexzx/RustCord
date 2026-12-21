@@ -214,6 +214,7 @@
   "A network error has occurred.": "Възникнала е грешка в мрежата.",
   "A new channel will be created with the same permissions, user limit and bitrate as {channel}.": "Ще бъде създаден нов канал със същите разрешения, ограничение за потребители и побитова скорост, като {channel}.",
   "A plain message box: emoji stay as text while you type and typing effects are off.": "Обикновено поле за съобщения: емотиконите остават текст, докато пишеш, а ефектите при писане са изключени.",
+  "A plugin is a folder with two files: manifest.json and plugin.wasm (a WebAssembly module).": "Плъгинът е папка с два файла: manifest.json и plugin.wasm (модул WebAssembly).",
   "A poll": "Анкета",
   "A see-through window, pill-shaped controls and a server list that magnifies like the Dock.": "Прозрачен прозорец, заоблени бутони и списък със сървъри, който се уголемява като Dock.",
   "A server has an upcoming event": "Сървърът има предстоящо събитие",

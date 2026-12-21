@@ -214,6 +214,7 @@
   "A network error has occurred.": "發生了網路錯誤。",
   "A new channel will be created with the same permissions, user limit and bitrate as {channel}.": "新的頻道將使用 {channel} 相同的權限、使用者人數限制和位元率建立。",
   "A plain message box: emoji stay as text while you type and typing effects are off.": "純文字訊息框：輸入時表情符號保持為文字，且關閉輸入特效。",
+  "A plugin is a folder with two files: manifest.json and plugin.wasm (a WebAssembly module).": "外掛程式是一個包含兩個檔案的資料夾：manifest.json 和 plugin.wasm（WebAssembly 模組）。",
   "A poll": "投票",
   "A see-through window, pill-shaped controls and a server list that magnifies like the Dock.": "透明視窗、膠囊形控制項，以及像 Dock 一樣放大的伺服器清單。",
   "A server has an upcoming event": "該伺服器有活動即將到來",

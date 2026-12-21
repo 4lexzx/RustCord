@@ -213,6 +213,7 @@
   "A network error has occurred.": "Se produjo un error de red.",
   "A new channel will be created with the same permissions, user limit and bitrate as {channel}.": "Se creará un nuevo canal con los mismos permisos, límite de usuarios y velocidad de transferencia que {channel}.",
   "A plain message box: emoji stay as text while you type and typing effects are off.": "Un cuadro de mensaje sencillo: los emojis se quedan como texto mientras escribes y los efectos de escritura están desactivados.",
+  "A plugin is a folder with two files: manifest.json and plugin.wasm (a WebAssembly module).": "Un plugin es una carpeta con dos archivos: manifest.json y plugin.wasm (un módulo de WebAssembly).",
   "A poll": "Una encuesta",
   "A see-through window, pill-shaped controls and a server list that magnifies like the Dock.": "Una ventana transparente, controles en forma de píldora y una lista de servidores que se amplía como el Dock.",
   "A server has an upcoming event": "Un servidor tiene un evento próximo",

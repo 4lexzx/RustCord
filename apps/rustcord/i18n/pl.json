@@ -213,6 +213,7 @@
   "A network error has occurred.": "Wystąpił błąd sieci.",
   "A new channel will be created with the same permissions, user limit and bitrate as {channel}.": "Nowy kanał zostanie utworzony z takimi samymi uprawnieniami, limitem użytkowników i prędkością strumienia danych jak {channel}.",
   "A plain message box: emoji stay as text while you type and typing effects are off.": "Zwykłe pole wiadomości: emoji pozostają tekstem podczas pisania, a efekty pisania są wyłączone.",
+  "A plugin is a folder with two files: manifest.json and plugin.wasm (a WebAssembly module).": "Wtyczka to folder z dwoma plikami: manifest.json i plugin.wasm (moduł WebAssembly).",
   "A poll": "Ankieta",
   "A see-through window, pill-shaped controls and a server list that magnifies like the Dock.": "Przezroczyste okno, zaokrąglone przyciski i lista serwerów, która powiększa się jak Dock.",
   "A server has an upcoming event": "Na serwerze zbliża się wydarzenie",

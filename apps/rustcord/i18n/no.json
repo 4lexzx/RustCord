@@ -212,6 +212,7 @@
   "A network error has occurred.": "En nettverksfeil har oppstått.",
   "A new channel will be created with the same permissions, user limit and bitrate as {channel}.": "En ny kanal blir opprettet med samme tillatelser, brukergrense og bitrate som {channel}.",
   "A plain message box: emoji stay as text while you type and typing effects are off.": "En enkel meldingsboks: emojier forblir tekst mens du skriver, og skriveeffekter er av.",
+  "A plugin is a folder with two files: manifest.json and plugin.wasm (a WebAssembly module).": "Et programtillegg er en mappe med to filer: manifest.json og plugin.wasm (en WebAssembly-modul).",
   "A poll": "En meningsmåling",
   "A see-through window, pill-shaped controls and a server list that magnifies like the Dock.": "Et gjennomsiktig vindu, pilleformede kontroller og en serverliste som forstørres som Dock.",
   "A server has an upcoming event": "En event er på vei til en server",

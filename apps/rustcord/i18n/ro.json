@@ -213,6 +213,7 @@
   "A network error has occurred.": "Am apărut o eroare de rețea.",
   "A new channel will be created with the same permissions, user limit and bitrate as {channel}.": "Va fi creat un canal nou cu aceleași permisiuni, limită de utilizatori şi bitrate ca **{channel} **.",
   "A plain message box: emoji stay as text while you type and typing effects are off.": "O casetă de mesaj simplă: emoji-urile rămân text cât timp scrii, iar efectele de tastare sunt dezactivate.",
+  "A plugin is a folder with two files: manifest.json and plugin.wasm (a WebAssembly module).": "Un plugin este un folder cu două fișiere: manifest.json și plugin.wasm (un modul WebAssembly).",
   "A poll": "O sondaj",
   "A see-through window, pill-shaped controls and a server list that magnifies like the Dock.": "O fereastră transparentă, comenzi în formă de pastilă și o listă de servere care se mărește ca Dock-ul.",
   "A server has an upcoming event": "Un server are un eveniment viitor",

@@ -213,6 +213,7 @@
   "A network error has occurred.": "Došlo k chybě sítě.",
   "A new channel will be created with the same permissions, user limit and bitrate as {channel}.": "Vznikne nový kanál se stejnými oprávněními, limitem počtu uživatelů a přenosovou rychlostí jako {channel}.",
   "A plain message box: emoji stay as text while you type and typing effects are off.": "Obyčejné pole pro zprávu: smajlíky zůstávají během psaní textem a efekty psaní jsou vypnuté.",
+  "A plugin is a folder with two files: manifest.json and plugin.wasm (a WebAssembly module).": "Plugin je složka se dvěma soubory: manifest.json a plugin.wasm (modul WebAssembly).",
   "A poll": "Anketa",
   "A see-through window, pill-shaped controls and a server list that magnifies like the Dock.": "Průhledné okno, zaoblené ovládací prvky a seznam serverů, který se zvětšuje jako Dock.",
   "A server has an upcoming event": "Server má nadcházející událost",
