@@ -537,7 +537,7 @@ Still stuck? [Report it](https://github.com/VRonGitHub/RustCord/issues/new?templ
 - UI Themes (Settings → Appearance): Classic, Discord's look; macOS, with a see-through window
   (Windows 11), a Dock-like server list and rounder controls; or Horizontal, with the server list
   along the top, so the channels and chat get the full width
-- Discord's font (gg sans), icons and layout sizes, including a resizable sidebar
+- Discord's font (gg sans, downloaded from Discord at the first start), icons and layout sizes, including a resizable sidebar
 - RustCord's menus and settings in all 32 of Discord's languages, following your account's
   language (Settings → Language & Time)
 - Vencord and BetterDiscord themes, a themes folder and wallpapers through [Rencord](#rencord)
@@ -883,7 +883,8 @@ cargo test --workspace
 cargo clippy --workspace
 ```
 
-By contributing you agree that your contribution is released under the project's licence.
+By contributing you agree that your contribution is released under the project's licence, and that it
+may move to GPL-3.0 with RustCord (see [CONTRIBUTING.md](CONTRIBUTING.md#licence)).
 
 Found a security problem? Please [report it privately](https://github.com/VRonGitHub/RustCord/security/advisories/new)
 instead of opening an issue (see [SECURITY.md](SECURITY.md)).
