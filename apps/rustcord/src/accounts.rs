@@ -88,6 +88,13 @@ pub fn token(id: Id) -> Option<String> {
 /// has none, `Err` when it couldn't be read just now (locked, or its service
 /// not answering), which says nothing about whether the login is still there.
 pub fn read_token(id: Id) -> Result<Option<String>, keyring::Error> {
+    // Android: the token is kept by Android Keystore (see `android.rs`); the
+    // phase-2 store holds the one logged-in account.
+    #[cfg(target_os = "android")]
+    {
+        let _ = id;
+        return Ok(crate::android::saved_token());
+    }
     let entry = keyring::Entry::new(SERVICE, &entry_name(id))?;
     match entry.get_password() {
         Ok(token) => Ok(Some(token)),
@@ -99,6 +106,13 @@ pub fn read_token(id: Id) -> Result<Option<String>, keyring::Error> {
 /// Keep this account's token for next time; false (and logged) when the OS
 /// credential store won't keep it.
 fn store_token(id: Id, token: &str) -> bool {
+    // Android: Android Keystore (see `read_token`).
+    #[cfg(target_os = "android")]
+    {
+        let _ = id;
+        crate::android::secure_save(token);
+        return !token.is_empty();
+    }
     match entry(&entry_name(id)).ok_or(keyring::Error::NoEntry).and_then(|e| e.set_password(token)) {
         Ok(()) => true,
         Err(e) => {
@@ -221,6 +235,11 @@ impl Saved {
 
     /// Forget an account: its login, and everything kept for it here.
     pub fn forget(&mut self, id: Id) {
+        // Android: the Keystore copy goes too, or the login would come back.
+        #[cfg(target_os = "android")]
+        if crate::android::saved_token().and_then(|t| token_user(&t)) == Some(id) {
+            crate::android::secure_clear();
+        }
         if let Some(e) = entry(&entry_name(id)) {
             let _ = e.delete_credential();
         }

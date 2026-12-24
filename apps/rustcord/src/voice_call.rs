@@ -977,6 +977,9 @@ impl RustCord {
             self.toast(crate::i18n::tr("Voice needs a real account (this is the demo)."), true);
             return;
         }
+        // Android: joining voice needs the microphone permission first.
+        #[cfg(target_os = "android")]
+        crate::android::request_mic_permission();
         let running = self.calls.contains_key(&channel) || self.store.voice.get(&channel).is_some_and(|l| !l.is_empty());
         self.dismissed_calls.remove(&channel);
         if running {
@@ -1300,6 +1303,9 @@ impl RustCord {
             self.toast(crate::i18n::tr("Voice needs a real account (this is the demo)."), true);
             return;
         }
+        // Android: joining voice needs the microphone permission first.
+        #[cfg(target_os = "android")]
+        crate::android::request_mic_permission();
         // Rules screening first: Discord web opens the form instead.
         if self.screening_stops(self.store.channels.get(&channel).and_then(|c| c.guild_id)) {
             return;

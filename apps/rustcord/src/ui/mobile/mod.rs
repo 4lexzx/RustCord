@@ -1,7 +1,8 @@
 //! Mobile layout (Android): one column instead of the desktop's three panels.
 //!
-//! - [`HOME`]: the server rail on the left (Discord's 72 dp `GUILD_BAR`) and the
-//!   channel list in the rest of the screen.
+//! - [`HOME`]: the channel/DM list at full width with Discord mobile's
+//!   bottom tab bar; the server rail is a drawer opened from the top-left
+//!   button, like on Discord mobile.
 //! - [`CHAT`]: the chat (or the voice channel's call view) at full screen.
 //!   Tapping a channel in [`HOME`] opens it; Back goes back to [`HOME`].
 //! - [`MEMBERS`]: the member list at full screen, opened from the chat header
@@ -15,8 +16,8 @@
 use super::*;
 use crate::app::RustCord;
 use crate::style::{bold_font, icon};
-use eframe::egui::{self, vec2, CentralPanel, Color32, Frame, Margin, Rect, RichText, Sense, TopBottomPanel};
-use std::sync::atomic::{AtomicU64, AtomicU8, Ordering};
+use eframe::egui::{self, pos2, vec2, CentralPanel, Color32, Frame, Margin, Rect, RichText, Sense, TopBottomPanel};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::OnceLock;
 
 /// The server rail + channel list.
@@ -25,6 +26,11 @@ pub(crate) const HOME: u8 = 0;
 pub(crate) const CHAT: u8 = 1;
 /// The member list at full screen.
 pub(crate) const MEMBERS: u8 = 2;
+/// The Friends page at full screen (bottom tab).
+pub(crate) const FRIENDS: u8 = 3;
+
+/// The server drawer (the guild rail as an overlay, like Discord mobile).
+static DRAWER: AtomicBool = AtomicBool::new(false);
 
 static VIEW: AtomicU8 = AtomicU8::new(HOME);
 /// Bumped by `select_channel` (from `app.rs`), so a tap in the channel list or
@@ -82,6 +88,10 @@ pub(crate) fn handle_back() -> bool {
             set_view(CHAT);
             true
         }
+        FRIENDS => {
+            set_view(HOME);
+            true
+        }
         _ => false,
     }
 }
@@ -111,7 +121,7 @@ impl RustCord {
         let t = self.theme.clone();
         let screen = ctx.screen_rect();
         // A chat/member screen with nothing selected falls back to HOME.
-        if view() != HOME && self.current_channel.is_none() {
+        if matches!(view(), CHAT | MEMBERS) && self.current_channel.is_none() {
             set_view(HOME);
         }
         let chat = view() != HOME;
@@ -127,6 +137,7 @@ impl RustCord {
         match view() {
             CHAT => self.mobile_chat(ctx),
             MEMBERS => self.mobile_members(ctx),
+            FRIENDS => self.mobile_friends(ctx),
             _ => self.mobile_home(ctx),
         }
         // Back as an egui key: winit turns KEYCODE_BACK into Escape. The Java
@@ -142,8 +153,54 @@ impl RustCord {
         }
     }
 
-    /// HOME: server rail (left) + channel list (rest). Tapping a channel opens
-    /// CHAT; switching server stays in HOME with the list showing that server.
+    /// The bottom tab bar (Discord mobile): Chats / Friends / You.
+    /// Returns the tapped tab's view (or 99 for You = Settings), 255 for none.
+    fn mobile_tab_bar(&mut self, ui: &mut Ui, active: u8) -> u8 {
+        let t = self.theme.clone();
+        let full = ui.max_rect();
+        ui.painter().rect_filled(full, 0.0, t.page(t.bg_tertiary));
+        ui.painter().hline(full.x_range(), full.top() + 0.5, egui::Stroke::new(1.0, t.border_subtle));
+        let mut action = 255u8;
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
+            let w = full.width() / 3.0;
+            for (target, glyph, label) in [(HOME, icon::MESSAGE, crate::i18n::tr("Chats")), (FRIENDS, icon::FRIENDS, crate::i18n::tr("Friends")), (99u8, icon::USER_CIRCLE, crate::i18n::tr("You"))] {
+                let (r, resp) = ui.allocate_exact_size(vec2(w, 58.0), Sense::click());
+                let on = active == target;
+                let color = if on { t.header_primary } else { t.interactive_normal };
+                super::paint_icon(ui.painter(), Rect::from_center_size(pos2(r.center().x, r.top() + 21.0), vec2(24.0, 24.0)), glyph, color);
+                ui.painter().text(pos2(r.center().x, r.top() + 45.0), egui::Align2::CENTER_CENTER, &label, egui::FontId::proportional(10.5), color);
+                if resp.clicked() {
+                    action = target;
+                }
+            }
+        });
+        action
+    }
+
+    /// Applies a bottom-tab tap.
+    fn apply_tab(&mut self, action: u8) {
+        match action {
+            HOME => {
+                self.friends_open = false;
+                set_view(HOME);
+            }
+            FRIENDS => {
+                self.friends_open = true;
+                self.select_guild(None);
+                self.select_channel(None);
+                set_view(FRIENDS);
+            }
+            99 => {
+                self.settings_open = true;
+            }
+            _ => {}
+        }
+    }
+
+    /// HOME: channel/DM list at full width with the bottom tab bar; the
+    /// server rail is a drawer (Discord mobile), opened from the floating
+    /// button at the top-left. Tapping a channel opens CHAT.
     fn mobile_home(&mut self, ctx: &egui::Context) {
         let t = self.theme.clone();
         let ins = crate::android::insets_dp(ctx);
@@ -151,50 +208,106 @@ impl RustCord {
         let guild_before = self.current_guild;
         let mut rail_out = Rect::NOTHING;
         let mut list_out = Rect::NOTHING;
+        let mut tab_action = 255u8;
+
+        // The drawer always starts closed in a fresh process.
+        static DRAWER_INITED: AtomicBool = AtomicBool::new(false);
+        if !DRAWER_INITED.swap(true, Ordering::Relaxed) {
+            DRAWER.store(false, Ordering::Relaxed);
+        }
 
         CentralPanel::default()
             .frame(Frame::none().inner_margin(ins))
             .show(ctx, |ui| {
+                // List first (in the area above the tab bar), tab bar after:
+                // painting the panel first let the list paint over it.
                 let full = ui.max_rect();
-                let (rail, list) = full.split_left_right_at_x(full.left() + super::GUILD_BAR);
-                rail_out = rail;
-                list_out = list;
+                let full = full.with_max_y(full.bottom() - 58.0);
+                list_out = full;
 
-                // Server rail.
-                let mut rail_ui = ui.new_child(egui::UiBuilder::new().max_rect(rail).layout(egui::Layout::top_down(egui::Align::Min)));
-                rail_ui.set_clip_rect(rail.intersect(ui.clip_rect()));
-                super::paint_theme_surface(ctx, rail_ui.painter(), rail, 0.0, super::surface::FRAME, &t);
-                self.guild_bar(&mut rail_ui);
-
-                // Channel list, on the sidebar's surface.
-                let mut list_ui = ui.new_child(egui::UiBuilder::new().max_rect(list).layout(egui::Layout::top_down(egui::Align::Min)));
-                list_ui.set_clip_rect(list.intersect(ui.clip_rect()));
-                if !super::paint_theme_surface(ctx, list_ui.painter(), list, 0.0, super::surface::SIDEBAR, &t) {
-                    list_ui.painter().rect_filled(list, 0.0, t.page(t.bg_secondary));
+                // Channel list at full width, on the sidebar's surface.
+                let mut list_ui = ui.new_child(egui::UiBuilder::new().max_rect(full).layout(egui::Layout::top_down(egui::Align::Min)));
+                list_ui.set_clip_rect(full.intersect(ui.clip_rect()));
+                if !super::paint_theme_surface(ctx, list_ui.painter(), full, 0.0, super::surface::SIDEBAR, &t) {
+                    list_ui.painter().rect_filled(full, 0.0, t.page(t.bg_secondary));
                 }
                 self.channel_sidebar(&mut list_ui);
+
+                // Servers button (floating, top-left, like Discord mobile's logo).
+                let btn = Rect::from_min_size(full.min + vec2(8.0, 8.0), vec2(44.0, 44.0));
+                let resp = ui.interact(btn, egui::Id::new("mobile_servers_btn"), Sense::click());
+                ui.painter().circle_filled(btn.center(), 22.0, t.page(t.bg_floating));
+                super::paint_icon(ui.painter(), Rect::from_center_size(btn.center(), vec2(24.0, 24.0)), icon::LIST_VIEW, t.header_primary);
+                if resp.clicked() {
+                    DRAWER.store(true, Ordering::Relaxed);
+                }
+
+                // Server drawer: dimmed list behind, rail on top.
+                if DRAWER.load(Ordering::Relaxed) {
+                    let rail = Rect::from_min_max(full.min, pos2(full.left() + super::GUILD_BAR, full.bottom()));
+                    rail_out = rail;
+                    let dim = Rect::from_min_max(pos2(rail.right(), full.top()), full.max);
+                    let dresp = ui.interact(dim, egui::Id::new("mobile_drawer_dim"), Sense::click());
+                    ui.painter().rect_filled(dim, 0.0, Color32::from_black_alpha(140));
+                    if dresp.clicked() {
+                        DRAWER.store(false, Ordering::Relaxed);
+                    }
+                    let mut rail_ui = ui.new_child(egui::UiBuilder::new().max_rect(rail).layout(egui::Layout::top_down(egui::Align::Min)));
+                    rail_ui.set_clip_rect(rail.intersect(ui.clip_rect()));
+                    super::paint_theme_surface(ctx, rail_ui.painter(), rail, 0.0, super::surface::FRAME, &t);
+                    self.guild_bar(&mut rail_ui);
+                }
+
+                TopBottomPanel::bottom("mobile_tab_bar")
+                    .exact_height(58.0)
+                    .show_separator_line(false)
+                    .frame(Frame::none().fill(Color32::TRANSPARENT))
+                    .show_inside(ui, |ui| {
+                        tab_action = self.mobile_tab_bar(ui, HOME);
+                    });
             });
 
-        // Tapping a channel row (or a DM in the rail) switched the channel on
-        // this very frame: go to CHAT. Changing server, cache restore and
-        // READY also change the channel, but they are not a tap on a row.
+        self.apply_tab(tab_action);
+
+        // Tapping a channel row (or a DM in the drawer) switched the channel
+        // on this very frame: go to CHAT (and close the drawer). Changing
+        // server also changes the channel, but is not a tap on a row.
         let gen = SELECT_GEN.load(Ordering::Relaxed);
         if gen != gen0 {
             let (pos, clicked) = ctx.input(|i| (i.pointer.interact_pos(), i.pointer.any_click()));
             if let (true, Some(p)) = (clicked, pos) {
                 let channel = self.current_channel;
-                let from_list = list_out.contains(p) && self.current_guild == guild_before;
+                let from_list = list_out.contains(p) && !rail_out.contains(p) && self.current_guild == guild_before;
                 let from_rail_dm = rail_out.contains(p)
                     && self.current_guild.is_none()
                     && channel.and_then(|c| self.store.channels.get(&c)).is_some_and(|c| c.guild_id.is_none());
                 if channel.is_some() && (from_list || from_rail_dm) {
+                    DRAWER.store(false, Ordering::Relaxed);
                     set_view(CHAT);
+                } else if rail_out.contains(p) {
+                    DRAWER.store(false, Ordering::Relaxed);
                 }
             }
         }
+    }
 
-        // Your account card, floating over the bottom of the rail + list.
-        self.floating_user_panel(ctx, list_out.right());
+    /// FRIENDS: Discord's Friends page at full screen, with the tab bar.
+    fn mobile_friends(&mut self, ctx: &egui::Context) {
+        let ins = crate::android::insets_dp(ctx);
+        let mut tab_action = 255u8;
+        CentralPanel::default()
+            .frame(Frame::none().inner_margin(ins))
+            .show(ctx, |ui| {
+                TopBottomPanel::bottom("mobile_tab_bar_friends")
+                    .exact_height(58.0)
+                    .show_separator_line(false)
+                    .frame(Frame::none().fill(Color32::TRANSPARENT))
+                    .show_inside(ui, |ui| {
+                        tab_action = self.mobile_tab_bar(ui, FRIENDS);
+                    });
+                self.chat_ui(ui);
+            });
+        self.apply_tab(tab_action);
     }
 
     /// CHAT: the chat (or the voice channel's call view) at full screen. The

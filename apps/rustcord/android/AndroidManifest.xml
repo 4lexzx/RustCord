@@ -45,5 +45,22 @@
             </intent-filter>
         </activity>
 
+        <!-- Discord's real login page in a WebView ( credentials never leave
+             the page; only the resulting session token is kept, encrypted). -->
+        <activity
+            android:name=".LoginActivity"
+            android:label="RustCord"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|navigation|density|fontScale"
+            android:exported="false"
+            android:theme="@android:style/Theme.Material.NoActionBar"
+            android:windowSoftInputMode="adjustResize" />
+
+        <!-- Microphone permission prompt for voice channels. -->
+        <activity
+            android:name=".PermActivity"
+            android:label="RustCord"
+            android:exported="false"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
     </application>
 </manifest>

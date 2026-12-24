@@ -843,7 +843,18 @@ impl Launch {
             return Self { accounts: Default::default(), session: None };
         }
         let accounts = crate::accounts::Saved::load();
-        let session = accounts.active.and_then(|id| Some((id, crate::accounts::token(id)?)));
+        let mut session = accounts.active.and_then(|id| Some((id, crate::accounts::token(id)?)));
+        // Android: the token lives in the Keystore-backed store, and the
+        // account id is read from the token itself on first login (before
+        // any account has been saved locally).
+        #[cfg(target_os = "android")]
+        if session.is_none() {
+            if let Some(t) = crate::android::saved_token() {
+                if let Some(id) = crate::accounts::token_user(&t) {
+                    session = Some((id, t));
+                }
+            }
+        }
         if let Some((id, token)) = &session {
             log::info!("login: connecting with the saved login {}", crate::accounts::token_tag(token));
             backend.send(Command::Login { session: LAUNCH_SESSION, account: Some(*id), token: token.clone() });
@@ -859,6 +870,8 @@ pub fn now_ms() -> u64 {
 impl RustCord {
     pub fn new(cc: &eframe::CreationContext, demo: bool, backend: Backend, launch: Launch) -> Self {
         crate::diagnostics::trim_after_graphics_setup();
+        #[cfg(target_os = "android")]
+        crate::android::note_context(cc.egui_ctx.clone());
         backend.attach(cc.egui_ctx.clone());
         egui_extras::install_image_loaders(&cc.egui_ctx);
         crate::net_images::NetImages::install(&cc.egui_ctx);
@@ -6141,6 +6154,15 @@ impl eframe::App for RustCord {
         }
         self.close_to_tray(ctx);
         self.handle_shortcuts(ctx);
+        // Android: the native login WebView delivered a session token.
+        #[cfg(target_os = "android")]
+        if self.screen == Screen::Login && !self.demo && crate::android::take_token_ready() {
+            if let Some(token) = crate::android::saved_token() {
+                let account = crate::accounts::token_user(&token);
+                log::info!("login: Android login complete, starting the session");
+                self.start_session(account, token);
+            }
+        }
         self.pump_events();
         self.translator.poll();
         self.invites_tick(ctx);

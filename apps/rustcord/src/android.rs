@@ -38,14 +38,24 @@ pub fn android_main(app: AndroidApp) {
     log::info!("android_main: data dir {}", data.display());
     crate::i18n::init();
 
-    // 3. Demo mode (Phase 1): Android always starts in demo mode. Launching
-    // from the app drawer sends no "demo" extra (demo=false), which used to
-    // enter the login screen, whose wry WebView panics on Android with
-    // "no available activity" and closes the app. The intent extra is still
-    // read (for logging); Phase 2's native login will use the real session.
+    // 3. Demo or real session. Demo only when explicitly requested
+    // (`adb shell am start ... --ez demo true`); the launcher icon now goes
+    // through the real login (phase 2): a saved session token (encrypted by
+    // Android Keystore, via `accounts`) reconnects directly, and with none
+    // saved the native Discord login WebView opens first and this thread
+    // waits for its result before the window starts.
     let demo_extra = jni_support::demo_extra();
-    let demo = true; // Phase 1: always demo on Android (see login_view guard)
+    let demo = demo_extra == Some(true);
     log::info!("android_main: demo={} (intent extra: {:?})", demo, demo_extra);
+    // No saved session: the window opens on the app's login screen, whose
+    // button opens the native Discord login WebView (`ui/login.rs`). The
+    // token arrives through `nativeTokenReady` and `RustCord::update` starts
+    // the session. (Blocking here instead would deadlock: the main activity
+    // does not finish creating until this thread starts the event loop, so
+    // a login launched from the main thread could never run.)
+    if !demo && saved_token().is_none() {
+        log::info!("android_main: no saved session; login screen will offer the Discord login page");
+    }
 
     // 4. Network thread and saved session in the background, as on the desktop.
     let backend = crate::backend::Backend::spawn(demo);
@@ -79,6 +89,68 @@ pub fn android_main(app: AndroidApp) {
         Ok(()) => log::info!("RustCord exited normally"),
         Err(e) => log::error!("RustCord exited with an error: {e}"),
     }
+}
+
+/// The saved session token (decrypted by Android Keystore on the Java side),
+/// or `None` when nobody has logged in yet on this device.
+pub fn saved_token() -> Option<String> {
+    jni_support::secure_load().filter(|t| !t.is_empty())
+}
+
+/// Encrypts and keeps a session token (see `saved_token`).
+pub fn secure_save(token: &str) {
+    jni_support::secure_save(token);
+}
+
+/// Deletes the saved session token (logout).
+pub fn secure_clear() {
+    let _ = jni_support::with_env(|env, activity| {
+        jni_support::ui_static(env, activity, "secureClear", "()V", &[])?;
+        Some(())
+    });
+}
+
+/// Asks for the microphone permission (voice channels).
+pub fn request_mic_permission() {
+    jni_support::request_mic();
+}
+
+/// Set by `UiBridge.nativeTokenReady` when the login WebView hands over a
+/// session token; consumed by `RustCord::update` on the login screen.
+static TOKEN_READY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The egui context (set from `RustCord::new`), to wake the UI from Java.
+static APP_CTX: std::sync::OnceLock<egui::Context> = std::sync::OnceLock::new();
+
+/// Records the app's egui context so Java-thread events can wake it.
+pub fn note_context(ctx: egui::Context) {
+    let _ = APP_CTX.set(ctx);
+}
+
+/// Wakes the UI (from a Java thread).
+pub fn request_repaint() {
+    if let Some(ctx) = APP_CTX.get() {
+        ctx.request_repaint();
+    }
+}
+
+/// Whether the login WebView just delivered a token (consumes the flag).
+pub fn take_token_ready() -> bool {
+    TOKEN_READY.swap(false, Ordering::Relaxed)
+}
+
+/// Opens the native Discord login WebView (from the login screen's button).
+pub fn open_login() {
+    jni_support::set_login_state("pending");
+    jni_support::start_login();
+}
+
+/// `UiBridge.nativeTokenReady()`: the login page handed over its token.
+#[no_mangle]
+pub extern "system" fn Java_app_rustcord_android_UiBridge_nativeTokenReady(_env: jni::JNIEnv, _class: JClass) {
+    TOKEN_READY.store(true, Ordering::Relaxed);
+    request_repaint();
+    crate::ui::mobile::request_repaint();
 }
 
 /// Re-reads the activity's current window insets (called periodically from
@@ -253,6 +325,77 @@ pub mod jni_support {
             let s: String = env.get_string(&s).ok()?.into();
             Some(s)
         })
+    }
+
+    /// `UiBridge.secureSave(token)`: encrypts with Android Keystore.
+    pub fn secure_save(token: &str) {
+        let _ = with_env(|env, activity| {
+            let s = env.new_string(token).ok()?;
+            ui_static(env, activity, "secureSave", "(Ljava/lang/String;)V", &[JValue::Object(&s)])?;
+            Some(())
+        });
+    }
+
+    /// `UiBridge.secureLoad()`: the decrypted session token ("" when none).
+    pub fn secure_load() -> Option<String> {
+        with_env(|env, activity| {
+            let v = ui_static(env, activity, "secureLoad", "()Ljava/lang/String;", &[])?;
+            let obj = v.l().ok()?;
+            if obj.is_null() {
+                return None;
+            }
+            let s = JString::from(obj);
+            let s: String = env.get_string(&s).ok()?.into();
+            Some(s)
+        })
+    }
+
+    /// `UiBridge.setLoginState(state)`.
+    pub fn set_login_state(state: &str) {
+        let _ = with_env(|env, activity| {
+            let s = env.new_string(state).ok()?;
+            ui_static(env, activity, "setLoginState", "(Ljava/lang/String;)V", &[JValue::Object(&s)])?;
+            Some(())
+        });
+    }
+
+    /// `UiBridge.loginState()`: "pending" / "done" / "cancelled".
+    pub fn login_state() -> Option<String> {
+        with_env(|env, activity| {
+            let v = ui_static(env, activity, "loginState", "()Ljava/lang/String;", &[])?;
+            let obj = v.l().ok()?;
+            if obj.is_null() {
+                return None;
+            }
+            let s = JString::from(obj);
+            let s: String = env.get_string(&s).ok()?.into();
+            Some(s)
+        })
+    }
+
+    /// `UiBridge.startLogin()`: opens the Discord login WebView.
+    pub fn start_login() {
+        let ok = with_env(|env, activity| {
+            ui_static(env, activity, "startLogin", "()V", &[])?;
+            Some(())
+        });
+        log::info!("android: startLogin JNI call -> {:?}", ok.map(|_| "ok"));
+    }
+
+    /// `UiBridge.requestMic()`: asks for the microphone permission.
+    pub fn request_mic() {
+        let _ = with_env(|env, activity| {
+            ui_static(env, activity, "requestMic", "()V", &[])?;
+            Some(())
+        });
+    }
+
+    /// `UiBridge.finishMain()`: closes the main activity.
+    pub fn finish_main() {
+        let _ = with_env(|env, activity| {
+            ui_static(env, activity, "finishMain", "()V", &[])?;
+            Some(())
+        });
     }
 
     /// `UiBridge.clipSet(text)`.

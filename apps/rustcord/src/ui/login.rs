@@ -9,8 +9,38 @@ const NOTICE: f32 = 36.0;
 
 impl RustCord {
     pub fn login_ui(&mut self, ctx: &egui::Context) {
+        // Android: refresh the insets here too (the mobile poll only runs on
+        // the main screen), so the content clears the status bar.
+        #[cfg(target_os = "android")]
+        crate::android::refresh_insets_now();
         let t = self.theme.clone();
-        CentralPanel::default().frame(Frame::none().fill(t.bg_tertiary)).show(ctx, |ui| {
+        let mut frame = Frame::none().fill(t.bg_tertiary);
+        // Android: keep the login screen clear of the system bars.
+        #[cfg(target_os = "android")]
+        {
+            frame = frame.inner_margin(crate::android::insets_dp(ctx));
+        }
+        CentralPanel::default().frame(frame).show(ctx, |ui| {
+            // Android: no wry WebView here. A button opens Discord's real
+            // login page in a native WebView; when it hands back the session
+            // token, `RustCord::update` starts the session with it.
+            #[cfg(target_os = "android")]
+            {
+                let area = ui.max_rect();
+                let rect = Rect::from_center_size(area.center(), vec2(area.width().min(360.0), 220.0));
+                ui.allocate_new_ui(UiBuilder::new().max_rect(rect), |ui| {
+                    ui.vertical_centered(|ui| {
+                        ui.label(crate::style::bold(crate::i18n::tr("RustCord")).size(28.0).color(t.header_primary));
+                        ui.add_space(10.0);
+                        ui.label(RichText::new(crate::i18n::tr("Log in with your Discord account to continue.")).size(15.0).color(t.text_muted));
+                        ui.add_space(20.0);
+                        if super::button::Button::primary(crate::i18n::tr("Log in to Discord")).show(ui, &t).clicked() {
+                            crate::android::open_login();
+                        }
+                    });
+                });
+                return;
+            }
             let mut area = ui.max_rect();
             // Adding an account: a bar that says so, whose × goes back to the running one.
             let adding = self.adding_account && self.login.notice.is_none();

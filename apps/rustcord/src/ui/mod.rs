@@ -1054,6 +1054,9 @@ pub static DENSITY: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::n
 
 /// A list row's height (channels, DMs, members) at the chosen UI Density.
 pub fn dense(h: f32) -> f32 {
+    // Mobile: looser rows (touch targets), whatever the desktop density is.
+    #[cfg(target_os = "android")]
+    return h + 12.0;
     match DENSITY.load(std::sync::atomic::Ordering::Relaxed) {
         0 => h - 6.0,
         2 => h + 6.0,

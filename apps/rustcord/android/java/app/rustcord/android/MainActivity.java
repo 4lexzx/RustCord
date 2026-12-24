@@ -27,6 +27,9 @@ public class MainActivity extends NativeActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        // Before super.onCreate: the native thread starts inside it and may
+        // call UiBridge (token store, login launch) before attach() below.
+        UiBridge.setAppContext(getApplicationContext());
         UiBridge.setStartDemo(getIntent() != null && getIntent().getBooleanExtra("demo", false));
         super.onCreate(savedInstanceState);
         Window w = getWindow();
