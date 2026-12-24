@@ -26,6 +26,14 @@ impl RustCord {
             // token, `RustCord::update` starts the session with it.
             #[cfg(target_os = "android")]
             {
+                // Open Discord's login page by itself the first time this
+                // screen shows: launching the app goes straight to login,
+                // not to a button. (The button stays for after a cancel.)
+                let auto_id = egui::Id::new("android_login_auto");
+                if !ctx.data(|d| d.get_temp::<bool>(auto_id).unwrap_or(false)) {
+                    ctx.data_mut(|d| d.insert_temp(auto_id, true));
+                    crate::android::open_login();
+                }
                 let area = ui.max_rect();
                 let rect = Rect::from_center_size(area.center(), vec2(area.width().min(360.0), 220.0));
                 ui.allocate_new_ui(UiBuilder::new().max_rect(rect), |ui| {

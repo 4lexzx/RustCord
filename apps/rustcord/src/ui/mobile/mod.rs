@@ -306,6 +306,9 @@ impl RustCord {
                     let is_voice = self.store.channels.get(&ch).is_some_and(|c| discord::model::channel_kind::is_voice(c.kind));
                     if is_voice {
                         VOICE_PREVIEW.store(ch.0, Ordering::Relaxed);
+                        // Ask for the microphone now, so it is granted by the
+                        // time Join Voice is tapped.
+                        crate::android::request_mic_permission();
                     } else {
                         set_view(CHAT);
                     }
@@ -327,11 +330,13 @@ impl RustCord {
         let gen0 = SELECT_GEN.load(Ordering::Relaxed);
         let t = self.theme.clone();
         let ins = crate::android::insets_dp(ctx);
+        let mut rest_right = 0.0;
         CentralPanel::default()
             .frame(Frame::none().inner_margin(ins))
             .show(ctx, |ui| {
                 let full = ui.max_rect();
                 let (rail, rest) = full.split_left_right_at_x(full.left() + super::GUILD_BAR);
+                rest_right = rest.right();
                 let mut rail_ui = ui.new_child(egui::UiBuilder::new().max_rect(rail).layout(egui::Layout::top_down(egui::Align::Min)));
                 rail_ui.set_clip_rect(rail.intersect(ui.clip_rect()));
                 super::paint_theme_surface(ctx, rail_ui.painter(), rail, 0.0, super::surface::FRAME, &t);
@@ -346,6 +351,8 @@ impl RustCord {
             self.friends_open = false;
             set_view(HOME);
         }
+        // Your account bar at the bottom, like every other main screen.
+        self.floating_user_panel(ctx, rest_right);
     }
 
     /// CHAT: the chat (or the voice channel's call view) at full screen. The
