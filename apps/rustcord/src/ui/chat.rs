@@ -1473,6 +1473,12 @@ impl RustCord {
     /// Discord offers it).
     pub(super) fn toggle_member_list(&mut self, ch: Id) {
         let Some(kind) = self.store.channels.get(&ch).map(|c| (c.kind, c.guild_id.is_some())) else { return };
+        // Mobile: a server's member list is a full-screen page of its own.
+        #[cfg(target_os = "android")]
+        if kind.1 && !channel_kind::is_thread(kind.0) {
+            super::mobile::open_members();
+            return;
+        }
         let slide = |on: bool, ctx: &egui::Context| {
             if on {
                 super::motion::start(ctx, super::members_slide());
@@ -1588,6 +1594,7 @@ impl RustCord {
         let mut open_threads: Option<Pos2> = None;
         let mut go_parent: Option<Id> = None;
         let mut jump_to_server = false;
+        let mut go_home = false;
         let is_forum = channel_kind::is_forum(channel.kind);
         let thread = channel_kind::is_thread(channel.kind);
         let is_dm = channel.kind == channel_kind::DM;
@@ -1607,6 +1614,11 @@ impl RustCord {
                 ui.horizontal_centered(|ui| {
                     // Discord's search box: clamp(64px, 100cqi - 320px, 244px), so a
                     // narrow chat (search results open) shrinks it before the title.
+                    // Mobile: no search box in the header (it ate the title's
+                    // room on a ~384 dp screen); search lives elsewhere.
+                    #[cfg(target_os = "android")]
+                    let search_w = 0.0;
+                    #[cfg(not(target_os = "android"))]
                     let search_w = (ui.available_width() - 320.0).clamp(64.0, 244.0);
                     // The title gets what the buttons leave (their width as last
                     // frame laid them out) and is cut there: like Discord's, it
@@ -1617,6 +1629,21 @@ impl RustCord {
                     ui.scope(|ui| {
                         ui.set_max_width(left_w);
                         ui.set_clip_rect(ui.clip_rect().intersect(ui.max_rect()));
+                        // Mobile: a visible back button (the chat is full
+                        // screen; returning to the server/channel list must
+                        // not depend on the system Back gesture reaching us).
+                        #[cfg(target_os = "android")]
+                        {
+                            let (r, resp) = ui.allocate_exact_size(vec2(40.0, 40.0), Sense::click());
+                            if resp.hovered() {
+                                ui.painter().rect_filled(r, 8.0, t.bg_hover);
+                            }
+                            super::paint_icon(ui.painter(), Rect::from_center_size(r.center(), vec2(22.0, 22.0)), icon::BACK, t.interactive_normal);
+                            if resp.clicked() {
+                                go_home = true;
+                            }
+                            ui.add_space(2.0);
+                        }
                         // From Favorites: the server's picture (or acronym) and "›"
                         // first, like Discord's breadcrumb.
                         if let Some(g) = channel.guild_id.filter(|_| via_favorites).and_then(|g| self.store.guilds.get(&g)) {
@@ -1675,6 +1702,12 @@ impl RustCord {
                         if channel.guild_id.is_some() && title.secondary_clicked() {
                             title_menu = title.interact_pointer_pos();
                         }
+                        // Mobile has no right click: a tap on the title opens
+                        // the channel's details menu.
+                        #[cfg(target_os = "android")]
+                        if channel.guild_id.is_some() && title.clicked() {
+                            title_menu = title.interact_pointer_pos();
+                        }
                         if is_group {
                             edit_group = title.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(crate::i18n::tr("Change group name and icon")).clicked();
                         }
@@ -1729,6 +1762,8 @@ impl RustCord {
                         // Search box: Discord's 244 × 32 (narrower in a narrow chat), a
                         // hairline border on the surface, 14 px medium placeholder,
                         // magnifier on the right.
+                        #[cfg(not(target_os = "android"))]
+                        {
                         let (sr, _) = ui.allocate_exact_size(vec2(search_w, 32.0), Sense::hover());
                         ui.painter().rect_stroke(sr, 8.0, Stroke::new(1.0_f32, crate::style::rgba(145, 145, 150, 51)));
                         let icon_r = Rect::from_min_size(pos2(sr.right() - 25.0, sr.top() + 4.0), vec2(24.0, 24.0));
@@ -1763,11 +1798,23 @@ impl RustCord {
                         ui.add_space(4.0);
                         do_search = search.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) && !self.search_input.trim().is_empty();
                         search_bar = Some((sr, key_pick));
+                        }
                         if channel.guild_id.is_some() {
                             if thread {
                                 self.thread_options(ui, ch);
                             }
-                            let on = if thread { self.thread_roster_open(ch) } else { self.prefs.show_members };
+                            let on = if thread {
+                                self.thread_roster_open(ch)
+                            } else {
+                                #[cfg(target_os = "android")]
+                                {
+                                    super::mobile::members_open()
+                                }
+                                #[cfg(not(target_os = "android"))]
+                                {
+                                    self.prefs.show_members
+                                }
+                            };
                             let r = header_icon(ui, &t, icon::PEOPLE, on, if on { crate::i18n::tr("Hide Member List") } else { crate::i18n::tr("Show Member List") });
                             toggle_members = r.clicked();
                         } else if is_group {
@@ -1776,6 +1823,8 @@ impl RustCord {
                         } else if is_dm {
                             // Discord offers the profile panel only in a window at
                             // least 1132 px wide (greyed out, "(Unavailable)", below).
+                            #[cfg(not(target_os = "android"))]
+                            {
                             if super::dm_profile_fits(ui.ctx()) {
                                 let on = self.prefs.show_dm_profile;
                                 let r = header_icon(ui, &t, icon::USER_CIRCLE, on, if on { crate::i18n::tr("Hide User Profile") } else { crate::i18n::tr("Show User Profile") });
@@ -1785,19 +1834,26 @@ impl RustCord {
                                 super::paint_icon(ui.painter(), Rect::from_center_size(r.center(), vec2(20.0, 20.0)), icon::USER_CIRCLE, t.text_muted.gamma_multiply(0.5));
                                 b.on_hover_text(crate::i18n::tr("Show User Profile (Unavailable)"));
                             }
+                            }
                         }
                         // Discord: "Invite to Group DM", or in a DM "Add Friends to DM"
                         // (a new group with them); not with bots.
+                        #[cfg(not(target_os = "android"))]
+                        {
                         if with_people && (is_group || channel.recipients.first().is_some_and(|u| !u.bot)) {
                             let tip = if is_group { crate::i18n::tr("Invite to Group DM") } else { crate::i18n::tr("Add Friends to DM") };
                             open_invite = header_icon(ui, &t, icon::GROUP_PLUS, self.group_invite_open(ch), tip).clicked();
                         }
+                        }
                         // (A forum has posts, not messages: nothing to pin.)
+                        #[cfg(not(target_os = "android"))]
+                        {
                         if !is_forum {
                             let r = header_icon(ui, &t, icon::PIN, self.pins.is_some(), crate::i18n::tr("Pinned Messages"));
                             // Where the pins popout hangs (also when a pin notice opens it).
                             ui.ctx().data_mut(|d| d.insert_temp(super::members::pins_button_id(), r.rect));
                             open_pins = r.clicked();
+                        }
                         }
                         // DMs and group DMs: Discord's "Start Video Call" and "Start
                         // Voice Call" (joins the call; Discord rings the others). The
@@ -1812,6 +1868,8 @@ impl RustCord {
                         }
                         // Discord's bell: mute the channel, or change its notifications
                         // (not in a server you only preview, where Discord has none).
+                        #[cfg(not(target_os = "android"))]
+                        {
                         if let Some(g) = channel.guild_id {
                             if !self.store.lurking.contains(&g) {
                                 let kind = super::voice_menu::VoiceMenuKind::Notify(ch);
@@ -1836,6 +1894,7 @@ impl RustCord {
                                 }
                             }
                         }
+                        }
                     });
                     let buttons = (right.response.rect.width() - search_w).max(0.0);
                     if (buttons - buttons_w).abs() > 0.5 {
@@ -1852,6 +1911,10 @@ impl RustCord {
         }
         if let Some(show) = show_setup {
             self.forum_setup_show(ch, show);
+        }
+        #[cfg(target_os = "android")]
+        if go_home {
+            super::mobile::set_view(super::mobile::HOME);
         }
         if toggle_members || toggle_group_members {
             self.toggle_member_list(ch);
@@ -5260,11 +5323,15 @@ impl RustCord {
             // Painted + interacted by hand: `ui.put` would move the layout
             // cursor back up and make the following messages overlap.
             // (Not while picking messages: it would sit on the circle.)
+            // Android: no hover toolbar (a finger cannot hover, and its small
+            // buttons cannot be tapped reliably); reactions and the other
+            // actions are in the long-press menu instead.
+            #[cfg(not(target_os = "android"))]
             if !self.picking && !picked {
                 self.hover_toolbar_ui(ui, m, rect, me, actions);
             }
             // (Not when the author's name / avatar took it for the member menu.)
-            if hovered && ui.input(|i| i.pointer.secondary_clicked()) && !actions.iter().any(|a| matches!(a, UiAction::MemberMenu { .. } | UiAction::ThreadMenu(..))) {
+            if hovered && (ui.input(|i| i.pointer.secondary_clicked()) || super::long_press(ui, rect)) && !actions.iter().any(|a| matches!(a, UiAction::MemberMenu { .. } | UiAction::ThreadMenu(..))) {
                 let pos = ui.input(|i| i.pointer.interact_pos()).unwrap_or(rect.center());
                 actions.push(UiAction::OpenContext { channel: m.channel_id, msg: m.id, pos });
             }

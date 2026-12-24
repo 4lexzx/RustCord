@@ -116,6 +116,8 @@ pub mod typed_shortcuts;
 pub mod toast;
 mod translate_send;
 pub mod voice_message;
+#[cfg(target_os = "android")]
+pub(crate) mod mobile;
 
 use crate::app::{RustCord, Screen};
 use crate::dates::{Format, Relative, Shown};
@@ -391,6 +393,9 @@ impl RustCord {
         if hidden {
             self.discover_tick();
         } else {
+            #[cfg(target_os = "android")]
+            self.mobile_ui(ctx);
+            #[cfg(not(target_os = "android"))]
             self.main_panels(ctx);
         }
         self.main_overlays(ctx);
@@ -745,7 +750,14 @@ impl RustCord {
     /// Under the chat header, on the right: the member list (server text
     /// channels and group DMs) or the DM's profile, unless search / a new
     /// thread has the window's right side.
+    #[cfg_attr(target_os = "android", allow(unreachable_code))]
     pub(crate) fn chat_side_panel(&mut self, ui: &mut Ui) {
+        // Mobile: the member list is its own full-screen page (`ui/mobile`).
+        #[cfg(target_os = "android")]
+        {
+            let _ = ui;
+            return;
+        }
         let t = self.theme.clone();
         if self.search.is_some() || self.compose.new_thread.as_ref().is_some_and(|d| Some(d.channel) == self.current_channel) || self.split_thread().is_some() {
             return;
@@ -864,6 +876,14 @@ impl RustCord {
 
     fn floating_user_panel(&mut self, ctx: &egui::Context, sidebar_right: f32) {
         let t = self.theme.clone();
+        // Android: keep the card above the navigation bar / below the status bar.
+        #[cfg(target_os = "android")]
+        let screen = {
+            let s = ctx.screen_rect();
+            let i = crate::android::insets_dp(ctx);
+            Rect::from_min_max(pos2(s.left() + i.left, s.top() + i.top), pos2(s.right() - i.right, s.bottom() - i.bottom))
+        };
+        #[cfg(not(target_os = "android"))]
         let screen = ctx.screen_rect();
         // In a call, Discord's "Voice Connected" box sits on top of it.
         let in_voice = self.voice.is_some();
@@ -2874,6 +2894,40 @@ pub fn locked_icon(glyph: &str) -> &str {
         icon::ANNOUNCEMENT => icon::ANNOUNCEMENT_LOCK,
         icon::FORUM => icon::FORUM_LOCK,
         g => g,
+    }
+}
+
+/// Android touch long-press on `rect`: the mobile equivalent of a right
+/// click. egui only turns a long touch into `secondary_clicked` for widgets
+/// registered with a click sense, and most of RustCord's rows (messages,
+/// servers, channels, members) are painted by hand, so detect it from the
+/// raw pointer instead: primary button down, started inside `rect`, barely
+/// moved, for at least ~0.45 s. A repaint is requested while the finger is
+/// down so a frame runs when the threshold passes (a held finger sends no
+/// further input events). Always false off Android.
+pub(crate) fn long_press(ui: &Ui, rect: Rect) -> bool {
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (ui, rect);
+        false
+    }
+    #[cfg(target_os = "android")]
+    {
+        // NOTE: no ctx calls inside the input closure (egui locks re-entrantly
+        // and deadlocks, which froze the UI thread into an ANR once already).
+        let (down_still_inside, long) = ui.input(|i| {
+            let p = &i.pointer;
+            let origin = p.press_origin();
+            let held_still = origin.zip(p.interact_pos()).is_some_and(|(o, q)| o.distance(q) <= 16.0);
+            let inside = origin.is_some_and(|o| rect.contains(o));
+            let down = p.primary_down() && held_still && inside;
+            let long = down && p.press_start_time().is_some_and(|t| i.time - t > 0.45);
+            (down, long)
+        });
+        if down_still_inside {
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(450));
+        }
+        long
     }
 }
 

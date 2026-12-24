@@ -328,12 +328,12 @@ checksum = "fb5dfbc6d8d2675589ccbe4d0fd61df2419075625f8c1a62325e718e2b0049f9"
 [[package]]
 name = "arboard"
 version = "3.7.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "aeb9553e62312c8756a5979254fc6d7da8bbeb5986a1e17037fab932f7037917"
 dependencies = [
  "clipboard-win",
  "image",
+ "jni 0.21.1",
  "log",
+ "ndk-context",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
  "objc2-core-foundation",
@@ -341,7 +341,7 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "parking_lot",
  "percent-encoding",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
  "x11rb",
 ]
 
@@ -4052,8 +4052,6 @@ dependencies = [
 [[package]]
 name = "libopus_sys"
 version = "0.3.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b81c32f233fb2507347a93f97b9919493be9db7ec2249ce2c3ed0c89ad8edf60"
 dependencies = [
  "cmake",
  "log",
@@ -6066,14 +6064,14 @@ dependencies = [
 [[package]]
 name = "rfd"
 version = "0.15.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ef2bee61e6cffa4635c72d7d81a84294e28f0930db0ddcb0f66d10244674ebed"
 dependencies = [
  "ashpd",
  "block2 0.6.2",
  "dispatch2",
+ "jni 0.21.1",
  "js-sys",
  "log",
+ "ndk-context",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
  "objc2-core-foundation",
@@ -6182,6 +6180,7 @@ dependencies = [
  "gtk",
  "iana-time-zone",
  "image",
+ "jni 0.21.1",
  "keyring",
  "ksni",
  "libc",
@@ -6190,6 +6189,7 @@ dependencies = [
  "lz4_flex",
  "memmap2",
  "mimalloc",
+ "ndk-context",
  "nowplaying",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",

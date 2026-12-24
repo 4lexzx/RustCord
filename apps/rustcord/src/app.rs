@@ -3146,6 +3146,8 @@ impl RustCord {
     }
 
     pub fn select_channel(&mut self, channel: Option<Id>) {
+        #[cfg(target_os = "android")]
+        crate::ui::mobile::note_select_channel();
         self.restore_nav = None;
         if channel.is_some() {
             self.discover = None;
@@ -5284,6 +5286,19 @@ impl RustCord {
 impl RustCord {
     /// Open / move / close the login page, and pick up its token.
     fn manage_login_view(&mut self, frame: &eframe::Frame) {
+        // Android: skip WebView-based login; the native layer handles login
+        // through a proper Android WebView (Phase 2). For now, just retire the
+        // view so we don't panic trying to create a WebView on Android.
+        #[cfg(target_os = "android")]
+        {
+            if self.retired_login_view.as_ref().is_some_and(|(_, at)| at.elapsed() > Duration::from_secs(4)) {
+                self.retired_login_view = None;
+                crate::diagnostics::release_unused_memory();
+                log::info!("login: login page destroyed (android skip)");
+            }
+            self.retire_login_view();
+            return;
+        }
         // A finished login page is retired at once (hidden and emptied) and
         // destroyed a few seconds later, so Windows Hello / WebView2 can wind
         // down first. Destroying it ends its WebView2 processes.
@@ -5493,6 +5508,13 @@ impl RustCord {
     /// The captcha dialog (Discord's "Wait! Are you human?"): the captcha widget for the
     /// person to solve, then the message is sent again with the widget's answer.
     fn manage_captcha(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
+        // Android: the captcha widget is a wry WebView, which panics there
+        // ("no available activity"). Native captcha handling is Phase 2+.
+        #[cfg(target_os = "android")]
+        {
+            let _ = (ctx, frame);
+            return;
+        }
         if self.captcha.is_none() {
             return;
         }
@@ -5868,6 +5890,12 @@ impl RustCord {
     /// the embed is scrolled away or covered), both closed when you leave
     /// the channel.
     fn manage_players(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
+        // Android: skip webview-based player management; handled via native
+        // layer in Phase 3+. For now return early to avoid wry/WebView panics.
+        #[cfg(target_os = "android")]
+        {
+            return;
+        }
         // The emoji picker's skin tone was changed: remember it.
         let tone = crate::emoji::skin_tone();
         if tone != self.prefs.skin_tone {
@@ -6168,6 +6196,8 @@ impl eframe::App for RustCord {
         self.autoscroll.before_ui(ctx);
         self.store.frame = ctx.cumulative_pass_nr() + 1;
         let hidden = self.call_popout.is_some() && (self.window_hidden || ctx.input(|i| i.viewport().minimized == Some(true)));
+        // Android has no desktop title bar (the system status bar is the top).
+        #[cfg(not(target_os = "android"))]
         if !hidden {
             self.title_bar(ctx);
         }

@@ -650,7 +650,9 @@ fn channel_row_ex(ui: &mut Ui, t: &Theme, selected: bool, unread: bool, muted: b
     let inner = Rect::from_min_max(pos2(r.left() + 8.0, r.top() + 1.0), pos2(r.right() - 8.0, r.bottom() - 1.0));
     let (mut invite, mut edit) = (false, false);
     let hovered = ui.rect_contains_pointer(r);
-    if buttons > 0 && (hovered || selected) {
+    // Mobile: no hover buttons on the row (a finger has no hover); invite /
+    // edit stay in the row's long-press menu.
+    if buttons > 0 && (hovered || selected) && !cfg!(target_os = "android") {
         // Discord: 16 px icons, the gear 8 px in from the right, 4 px apart.
         let mut x = inner.right() - 16.0;
         for (glyph, tip, which) in [(icon::SETTINGS, "Edit Channel", 1), (icon::INVITE, "Create Invite", 0)] {
@@ -962,7 +964,7 @@ impl RustCord {
             if r.clicked() {
                 clicked = Some(g);
             }
-            if r.secondary_clicked() {
+            if r.secondary_clicked() || super::long_press(ui, r.rect) {
                 self.applications.menu = Some((g, r.interact_pointer_pos().unwrap_or(r.rect.right_top()), ui.ctx().cumulative_pass_nr()));
             }
         }
@@ -1097,7 +1099,7 @@ impl RustCord {
                     if r.clicked() {
                         open_dm = Some(id);
                     }
-                    if r.secondary_clicked() {
+                    if r.secondary_clicked() || super::long_press(ui, r.rect) {
                         dm_menu_at = Some((id, r.interact_pointer_pos().unwrap_or(r.rect.right_top())));
                     }
                 }
@@ -1122,7 +1124,7 @@ impl RustCord {
                     if fav.clicked() {
                         clicked = Some(Some(crate::app::FAVORITES));
                     }
-                    if fav.secondary_clicked() {
+                    if fav.secondary_clicked() || super::long_press(ui, fav.rect) {
                         favorites_menu_at = fav.interact_pointer_pos();
                     }
                 }
@@ -1211,7 +1213,7 @@ impl RustCord {
                             if r.clicked() {
                                 clicked = Some(Some(*g));
                             }
-                            if r.secondary_clicked() {
+                            if r.secondary_clicked() || super::long_press(ui, r.rect) {
                                 guild_menu_at = Some((*g, r.interact_pointer_pos().unwrap_or(r.rect.right_top())));
                             }
                         }
@@ -1242,7 +1244,7 @@ impl RustCord {
                         if r.clicked() {
                             toggle_folder = Some(fid);
                         }
-                        if r.secondary_clicked() {
+                        if r.secondary_clicked() || super::long_press(ui, r.rect) {
                             folder_menu_at = Some((fid, r.interact_pointer_pos().unwrap_or(r.rect.right_top())));
                         }
                         // Drawn in the BetterFolders column instead, when it's on.
@@ -1278,7 +1280,7 @@ impl RustCord {
                             if r.clicked() {
                                 clicked = Some(Some(*g));
                             }
-                            if r.secondary_clicked() {
+                            if r.secondary_clicked() || super::long_press(ui, r.rect) {
                                 guild_menu_at = Some((*g, r.interact_pointer_pos().unwrap_or(r.rect.right_top())));
                             }
                         }
@@ -1303,7 +1305,7 @@ impl RustCord {
                         if r.clicked() {
                             toggle_folder = Some(fid);
                         }
-                        if r.secondary_clicked() {
+                        if r.secondary_clicked() || super::long_press(ui, r.rect) {
                             folder_menu_at = Some((fid, r.interact_pointer_pos().unwrap_or(r.rect.right_top())));
                         }
                     }
@@ -1510,7 +1512,7 @@ impl RustCord {
                         if r.clicked() {
                             clicked = Some(Some(*g));
                         }
-                        if r.secondary_clicked() {
+                        if r.secondary_clicked() || super::long_press(ui, r.rect) {
                             guild_menu_at = Some((*g, r.interact_pointer_pos().unwrap_or(r.rect.right_top())));
                         }
                     }
@@ -1870,7 +1872,7 @@ impl RustCord {
                         let drawn = ui.painter().text(pos2(r.left() + 32.0, r.center().y), Align2::LEFT_CENTER, &title, font, t.header_primary);
                         ui.painter().text(pos2((drawn.right() + 10.0).min(r.right() - 8.0), r.center().y), Align2::CENTER_CENTER, icon::CHEVRON_DOWN, icon_font(12.0), t.header_primary);
                         let b = b.on_hover_cursor(egui::CursorIcon::PointingHand);
-                        if b.clicked() || b.secondary_clicked() {
+                        if b.clicked() || b.secondary_clicked() || super::long_press(ui, b.rect) {
                             fav_header_menu = Some(pos2(r.left(), r.bottom() + 4.0));
                         }
                         ui.add_space((full - w - 32.0).max(0.0));
@@ -1932,7 +1934,7 @@ impl RustCord {
                             // Right-click on the list's empty space (registered
                             // first, so every row and button above it wins).
                             let empty = ui.interact(ui.clip_rect(), egui::Id::new(("channel_list_empty", g)), Sense::click());
-                            if empty.secondary_clicked() && !self.store.lurking.contains(&g) {
+                            if (empty.secondary_clicked() || super::long_press(ui, empty.rect)) && !self.store.lurking.contains(&g) {
                                 if let Some(p) = empty.interact_pointer_pos() {
                                     self.open_channel_list_menu(g, p);
                                 }
@@ -2298,7 +2300,7 @@ impl RustCord {
                     ui.painter().text(pos2((drawn.right() + 10.0).min(r.right() - 36.0), r.center().y + 1.0), Align2::CENTER_CENTER, chevron, icon_font(8.0), c);
                     // "+": create a channel in this category (16 px, 16 px from the right).
                     let mut plus_clicked = false;
-                    if can_manage {
+                    if can_manage && !cfg!(target_os = "android") {
                         let p = Rect::from_center_size(pos2(r.right() - 25.0, r.center().y), vec2(18.0, 18.0));
                         let pr = ui.interact(p, ui.id().with(("cat_plus", id.0)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
                         ui.painter().text(p.center(), Align2::CENTER_CENTER, icon::ADD, icon_font(12.0), if pr.hovered() { t.header_primary } else { t.channel_default });
@@ -2310,7 +2312,7 @@ impl RustCord {
                     if resp.clicked() && !plus_clicked {
                         toggle = Some(*id);
                     }
-                    if resp.secondary_clicked() {
+                    if resp.secondary_clicked() || super::long_press(ui, resp.rect) {
                         channel_menu = resp.interact_pointer_pos().map(|p| (*id, p));
                     }
                 }
@@ -2331,7 +2333,7 @@ impl RustCord {
                     }
                     let muted = self.store.channel_muted(*id);
                     let resp = thread_row(ui, t, selected, unread, muted, mentions, name, *last);
-                    if resp.secondary_clicked() {
+                    if resp.secondary_clicked() || super::long_press(ui, resp.rect) {
                         channel_menu = resp.interact_pointer_pos().map(|p| (*id, p));
                     }
                     if resp.clicked() {
@@ -2389,7 +2391,7 @@ impl RustCord {
                     if out.resp.hovered() && !selected {
                         hovered_channel = Some(*id);
                     }
-                    if out.resp.secondary_clicked() {
+                    if out.resp.secondary_clicked() || super::long_press(ui, out.resp.rect) {
                         channel_menu = out.resp.interact_pointer_pos().map(|p| (*id, p));
                     }
                     if out.invite {
@@ -2501,7 +2503,7 @@ impl RustCord {
                                     ui.painter().circle_stroke(av.center(), 13.0, Stroke::new(2.0_f32, Color32::from_rgb(0x23, 0xa5, 0x5a)));
                                 }
                                 let resp = resp.on_hover_text(&name);
-                                if resp.secondary_clicked() {
+                                if resp.secondary_clicked() || super::long_press(ui, resp.rect) {
                                     voice_menu = Some((uid, *id, resp.interact_pointer_pos().unwrap_or(av.center())));
                                 }
                                 if resp.clicked() {
@@ -2591,7 +2593,7 @@ impl RustCord {
                             if flags.streaming && vresp.hovered() && self.member_drag.is_none() && self.profile.is_none() {
                                 stream_hover = Some((uid, *id, pos2(ui.max_rect().right() + 8.0, row.top() - 40.0), r));
                             }
-                            if vresp.secondary_clicked() {
+                            if vresp.secondary_clicked() || super::long_press(ui, vresp.rect) {
                                 voice_menu = Some((uid, *id, vresp.interact_pointer_pos().unwrap_or(row.center())));
                             }
                             if vresp.clicked() {
@@ -2916,7 +2918,7 @@ impl RustCord {
             if resp.clicked() {
                 select = Some(id);
             }
-            if resp.secondary_clicked() {
+            if resp.secondary_clicked() || super::long_press(ui, resp.rect) {
                 menu_at = Some((id, resp.interact_pointer_pos().unwrap_or(rect.center())));
             }
         }

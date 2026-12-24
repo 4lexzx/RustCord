@@ -84,6 +84,13 @@ fn open(uri: &str) -> bool {
     run(std::process::Command::new("/usr/bin/open"), uri)
 }
 
+/// Android: the system browser (or the app that handles the link) through
+/// `UiBridge.openUrl` (an `ACTION_VIEW` intent).
+#[cfg(target_os = "android")]
+fn open(uri: &str) -> bool {
+    crate::android::open_url(uri)
+}
+
 #[cfg(unix)]
 fn run(mut command: std::process::Command, uri: &str) -> bool {
     use std::process::Stdio;

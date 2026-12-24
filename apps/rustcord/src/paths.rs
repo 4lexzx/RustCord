@@ -20,10 +20,33 @@ fn project() -> Option<directories::ProjectDirs> {
     directories::ProjectDirs::from("dev", "RustCord", "RustCord")
 }
 
+/// Android: `directories` finds nothing (an app has no HOME). The Android
+/// entry point hands over the app's own internal folders before anything
+/// reads settings, cache, accounts or fonts (see `android.rs`).
+#[cfg(target_os = "android")]
+static ANDROID_DIRS: OnceLock<(PathBuf, PathBuf)> = OnceLock::new();
+
+/// Sets the app's internal config and cache folders (Android only; called
+/// once, first thing in `android_main`).
+#[cfg(target_os = "android")]
+pub fn set_android_dirs(config: PathBuf, cache: PathBuf) {
+    let _ = ANDROID_DIRS.set((config, cache));
+}
+
+#[cfg(target_os = "android")]
+fn android_dir(pick: fn(&(PathBuf, PathBuf)) -> &PathBuf) -> Option<PathBuf> {
+    ANDROID_DIRS.get().map(|d| pick(d).clone())
+}
+
 /// `%APPDATA%\RustCord\RustCord\config` on Windows, `~/.config/rustcord` on
-/// Linux, `~/Library/Application Support/dev.RustCord.RustCord` on macOS.
+/// Linux, `~/Library/Application Support/dev.RustCord.RustCord` on macOS,
+/// `<app files>/config` on Android.
 /// A test window's is beside it, with `-test` added (see [`test_window_config`]).
 pub fn config_dir() -> Option<PathBuf> {
+    #[cfg(target_os = "android")]
+    if let Some(dir) = android_dir(|d| &d.0) {
+        return Some(dir);
+    }
     static DIR: OnceLock<Option<PathBuf>> = OnceLock::new();
     DIR.get_or_init(|| {
         let config = project()?.config_dir().to_path_buf();
@@ -72,6 +95,10 @@ fn copy_settings(from: &Path, to: &Path) -> std::io::Result<()> {
 /// `%LOCALAPPDATA%\RustCord\RustCord\cache` on Windows, `~/.cache/rustcord`
 /// on Linux, `~/Library/Caches/dev.RustCord.RustCord` on macOS.
 pub fn cache_dir() -> Option<PathBuf> {
+    #[cfg(target_os = "android")]
+    if let Some(dir) = android_dir(|d| &d.1) {
+        return Some(dir);
+    }
     project().map(|d| d.cache_dir().to_path_buf())
 }
 

@@ -191,7 +191,7 @@ impl RustCord {
                         if resp.clicked() {
                             open = Some((user.clone(), rect.left_top()));
                         }
-                        if resp.secondary_clicked() {
+                        if resp.secondary_clicked() || super::long_press(ui, resp.rect) {
                             menu = Some((user.clone(), resp.interact_pointer_pos().unwrap_or(rect.center())));
                         }
                     }
@@ -368,7 +368,7 @@ impl RustCord {
                                         super::paint_icon(ui.painter(), Rect::from_center_size(pos2(r.left() + 22.0, r.center().y), vec2(20.0, 20.0)), icon::THREAD, t.channel_default);
                                         let clip = ui.painter().with_clip_rect(r.shrink2(vec2(12.0, 0.0)));
                                         clip.text(pos2(r.left() + 42.0, r.center().y), Align2::LEFT_CENTER, name, crate::style::medium(16.0), t.header_primary);
-                                        if resp.secondary_clicked() {
+                                        if resp.secondary_clicked() || super::long_press(ui, resp.rect) {
                                             thread_menu = Some((*id, resp.interact_pointer_pos().unwrap_or(r.center())));
                                         }
                                         if resp.clicked() {
@@ -501,7 +501,7 @@ impl RustCord {
                                                 self.pin_card(ui, m, &mut actions)
                                             })
                                             .inner;
-                                        if !asking && ui.rect_contains_pointer(card) && ui.input(|i| i.pointer.secondary_clicked()) {
+                                        if !asking && ui.rect_contains_pointer(card) && (ui.input(|i| i.pointer.secondary_clicked()) || super::long_press(ui, card)) {
                                             let at = ui.input(|i| i.pointer.interact_pos()).unwrap_or(card.center());
                                             open_result_menu(ui.ctx(), m, at);
                                         }
@@ -916,7 +916,7 @@ impl RustCord {
                                 ui.label(bold(channel).size(12.0).color(t.channel_default));
                             }
                             let r = self.message_card(ui, m, &mut actions);
-                            if ui.rect_contains_pointer(r.rect) && ui.input(|i| i.pointer.secondary_clicked()) {
+                            if ui.rect_contains_pointer(r.rect) && (ui.input(|i| i.pointer.secondary_clicked()) || super::long_press(ui, r.rect)) {
                                 let at = ui.input(|i| i.pointer.interact_pos()).unwrap_or(r.rect.center());
                                 open_result_menu(ui.ctx(), m, at);
                             }

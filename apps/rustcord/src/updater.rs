@@ -271,6 +271,11 @@ enum Install {
     /// The RustCord.app the program runs from.
     #[cfg(target_os = "macos")]
     Mac(PathBuf),
+    /// Android: the APK is updated by Android, never by `updater.rs`. The
+    /// variant can hold no value, so it is never constructed; it only keeps
+    /// the desktop matches exhaustive here.
+    #[cfg(target_os = "android")]
+    Android(std::convert::Infallible),
 }
 
 impl Install {
@@ -336,18 +341,22 @@ impl Install {
             Self::Linux(exe) => exe.clone(),
             #[cfg(target_os = "macos")]
             Self::Mac(app) => app.join("Contents").join("MacOS").join("rustcord"),
+            #[cfg(target_os = "android")]
+            Self::Android(never) => match *never {},
         }
     }
 
     /// The release file this install updates from.
     fn asset(&self, version: &str) -> String {
-        let which = match self {
+        let which: usize = match self {
             #[cfg(windows)]
             Self::Windows(_) => 0,
             #[cfg(target_os = "linux")]
             Self::Linux(_) => 1,
             #[cfg(target_os = "macos")]
             Self::Mac(_) => 2,
+            #[cfg(target_os = "android")]
+            Self::Android(never) => match *never {},
         };
         std::mem::take(&mut release_files(version)[which])
     }
@@ -370,6 +379,8 @@ impl Install {
             Self::Mac(app) => {
                 let _ = std::fs::remove_dir_all(aside_app(app, "old"));
             }
+            #[cfg(target_os = "android")]
+            Self::Android(never) => match *never {},
         }
     }
 
@@ -382,6 +393,8 @@ impl Install {
             Self::Linux(exe) => install_tarball(file, exe, version),
             #[cfg(target_os = "macos")]
             Self::Mac(app) => install_dmg(file, app, version),
+            #[cfg(target_os = "android")]
+            Self::Android(never) => match *never {},
         }
     }
 }

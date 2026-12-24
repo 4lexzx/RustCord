@@ -25,6 +25,16 @@ strip = true
 # The voice crate's patched dependencies (from Serein, see crates/voice/NOTICE.md):
 # davey without openmls' `js` feature, hpke-rs with a security backport.
 [patch.crates-io]
+# Android: libopus_sys vendorizado con el ABI de Android correcto (arm64-v8a)
+# al compilar con CMake; sin esto la toolchain del NDK cae a 32 bits y clang
+# rechaza -march=armv7-a. Ver crates/vendor/libopus_sys/build.rs.
+libopus_sys = { path = "crates/vendor/libopus_sys" }
+# Android: rfd vendorizado con backend Android (selector de archivos del
+# sistema vía la capa Java); en escritorio es el mismo rfd 0.15.4.
+rfd = { path = "crates/vendor/rfd" }
+# Android: arboard vendorizado con portapapeles del sistema (texto) vía JNI;
+# en escritorio es el mismo arboard 3.7.0.
+arboard = { path = "crates/vendor/arboard" }
 davey = { path = "crates/voice/vendor/davey" }
 hpke-rs = { path = "crates/voice/vendor/hpke-rs" }
 # eframe 0.29.1 that doesn't draw a frame again when it would look the same as

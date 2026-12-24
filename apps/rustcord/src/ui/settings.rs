@@ -859,6 +859,16 @@ impl RustCord {
         self.api_get_once("us:connections", "/users/@me/connections");
         let t = self.theme.clone();
         let screen = ctx.screen_rect();
+        // Mobile: the full-screen window must stay clear of the status and
+        // navigation bars (and lift above the keyboard).
+        #[cfg(target_os = "android")]
+        let screen = {
+            let ins = crate::android::insets_dp(ctx);
+            Rect::from_min_max(
+                pos2(screen.left() + ins.left, screen.top() + ins.top),
+                pos2(screen.right() - ins.right, screen.bottom() - ins.bottom),
+            )
+        };
         // (A Connections or Keyboard Shortcuts dialog takes Escape and outside clicks itself.)
         // (So do the popups of Settings → Profiles, and the invite window.)
         let profile_popup = self.profile_editor.popup_open() || self.tag_picker.is_some() || self.emoji_picker.is_some() || self.custom_status_dialog.is_some() || self.badge_window.is_some();
@@ -909,7 +919,7 @@ impl RustCord {
             ui.painter().rect_filled(modal, corner, t.bg_primary);
             // The sidebar gives up some width in a narrow window, so the page
             // keeps room for its text (its labels end in "…" instead).
-            let side = Rect::from_min_size(modal.min, vec2((modal.width() * 0.3).clamp(200.0, 254.0).round(), modal.height()));
+            let side = Rect::from_min_size(modal.min, vec2((modal.width() * 0.3).clamp(if cfg!(target_os = "android") { 150.0 } else { 200.0 }, 254.0).round(), modal.height()));
             let sw = side.width();
             ui.painter().rect_filled(side, egui::Rounding { nw: corner, sw: corner, ne: 0.0, se: 0.0 }, t.bg_secondary);
             if corner > 0.0 {

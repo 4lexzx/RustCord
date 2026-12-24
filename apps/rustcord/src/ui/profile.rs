@@ -2409,9 +2409,25 @@ impl RustCord {
         let mut draft = self.profile.as_mut().map(|p| std::mem::take(&mut p.dm_draft)).unwrap_or_default();
         let mut actions = Vec::new();
         let mut out = CardOut::default();
+        // Mobile: the desktop popout (300 px wide, anchored at the tap) is
+        // cut off on a phone screen. It becomes a full-width sheet under the
+        // status bar, with its own back bar, and the card scrolls inside it.
+        #[cfg(target_os = "android")]
+        let (sheet_pos, sheet_w, sheet_h) = {
+            let ins = crate::android::insets_dp(ctx);
+            let scr = ctx.screen_rect();
+            let w = (scr.width() - ins.left - ins.right - 32.0).max(260.0);
+            let h = (scr.height() - ins.top - ins.bottom - 24.0).max(200.0);
+            (pos2(scr.left() + ins.left + 16.0, scr.top() + ins.top + 12.0), w, h)
+        };
+        #[cfg(target_os = "android")]
+        let area_pos = sheet_pos;
+        #[cfg(not(target_os = "android"))]
+        let area_pos = pos;
+        let mut close_sheet = false;
         let area = egui::Area::new(egui::Id::new("profile_popout"))
             .order(Order::Foreground)
-            .fixed_pos(pos)
+            .fixed_pos(area_pos)
             .constrain(true)
             .show(ctx, |ui| {
                 // Discord's popout slides 10 px towards what it opened from
@@ -2421,7 +2437,32 @@ impl RustCord {
                 let bg_slot = ui.painter().add(egui::Shape::Noop);
                 let inset = self.popout_inset(user.id, guild);
                 let frame = Frame::none().rounding(8.0).show(ui, |ui| {
-                    out = self.profile_card(ui, POPOUT_W + 2.0 * inset, &user, guild, bg, Some(&mut draft), CardKind::Popout, inset, &mut actions, None);
+                    #[cfg(target_os = "android")]
+                    {
+                        let t = self.theme.clone();
+                        ui.horizontal(|ui| {
+                            let (r, resp) = ui.allocate_exact_size(vec2(44.0, 44.0), Sense::click());
+                            if resp.hovered() {
+                                ui.painter().rect_filled(r, 8.0, t.bg_hover);
+                            }
+                            super::paint_icon(ui.painter(), Rect::from_center_size(r.center(), vec2(22.0, 22.0)), icon::BACK, t.interactive_normal);
+                            if resp.clicked() {
+                                close_sheet = true;
+                            }
+                            ui.label(RichText::new(crate::i18n::tr("Profile")).font(bold_font(17.0)).color(t.header_primary));
+                        });
+                        ui.add_space(4.0);
+                        crate::ui::scroll::vertical()
+                            .id_salt("mobile_profile_popout")
+                            .max_height(sheet_h - 48.0)
+                            .show(ui, |ui| {
+                                out = self.profile_card(ui, sheet_w + 2.0 * inset, &user, guild, bg, Some(&mut draft), CardKind::Popout, inset, &mut actions, None);
+                            });
+                    }
+                    #[cfg(not(target_os = "android"))]
+                    {
+                        out = self.profile_card(ui, POPOUT_W + 2.0 * inset, &user, guild, bg, Some(&mut draft), CardKind::Popout, inset, &mut actions, None);
+                    }
                 });
                 let rect = frame.response.rect;
                 ui.painter().set(bg_slot, with_popout_shadow(self.popout_shapes(rect, user.id, guild), rect));
@@ -2538,7 +2579,7 @@ impl RustCord {
             self.profile = None;
             self.settings_tab = crate::app::SettingsTab::Profiles;
             self.settings_open = true;
-        } else if !menu_open && self.profile_more.is_none() && ((area.response.clicked_elsewhere() && ctx.cumulative_pass_nr() > opened + 1) || ctx.input(|i| i.key_pressed(Key::Escape))) {
+        } else if close_sheet || (!menu_open && self.profile_more.is_none() && ((area.response.clicked_elsewhere() && ctx.cumulative_pass_nr() > opened + 1) || ctx.input(|i| i.key_pressed(Key::Escape)))) {
             self.profile = None;
         }
     }
@@ -3407,9 +3448,13 @@ impl RustCord {
         let size = vec2(if narrow { vw } else { 962.0_f32.min(vw - 96.0) }, if short { vh } else { 800.0_f32.min(vh - 96.0) });
         let modal = Rect::from_center_size(screen.center(), size);
         let corner = if narrow || short { 0.0 } else { 16.0 };
-        let pad = if vw >= 1025.0 { 48.0 } else { 32.0 };
+        let pad = if cfg!(target_os = "android") { 12.0 } else if vw >= 1025.0 { 48.0 } else { 32.0 };
         let bar = if short { super::TITLE_BAR } else { 0.0 };
         let profile_w = (if narrow { 0.455 * vw } else { 0.455 * vw - 43.68 }).clamp(300.0, 400.0);
+        // Mobile: the card takes the full width and the tabs stack below it
+        // (the two desktop columns cannot both fit a ~384 dp screen).
+        #[cfg(target_os = "android")]
+        let profile_w = (vw - 2.0 * pad).max(240.0);
         let profile = self.profiles.get(&(user.id, guild)).and_then(|r| r.as_ref().ok()).cloned();
         let bg = self.popout_background(user.id, guild);
         // On a profile theme the whole window is in the theme's colours:
@@ -3482,6 +3527,11 @@ impl RustCord {
             let card_w = profile_w;
             let edge = if narrow { 0.0 } else { 1.0 };
             let left = Rect::from_min_max(modal.min + vec2(pad + edge, pad + edge + bar), pos2(modal.left() + pad + edge + card_w, modal.bottom()));
+            #[cfg(target_os = "android")]
+            let left = Rect::from_min_max(
+                modal.min + vec2(pad, pad + bar),
+                pos2(modal.right() - pad, modal.top() + pad + bar + (modal.height() - 2.0 * pad - 12.0) * 0.52),
+            );
             // The card: --shadow-medium under it; plain, --background-surface-high
             // with a faint outline.
             let card_top = Rounding { nw: 16.0, ne: 16.0, sw: 0.0, se: 0.0 };
@@ -3530,6 +3580,8 @@ impl RustCord {
 
             // Right: tabs.
             let right = Rect::from_min_max(pos2(left.right() + 32.0, left.top() + 20.0), pos2(modal.right() - pad - edge, modal.bottom() - 16.0));
+            #[cfg(target_os = "android")]
+            let right = Rect::from_min_max(pos2(modal.left() + pad, left.bottom() + 12.0), pos2(modal.right() - pad, modal.bottom() - 12.0));
             let mut rui = ui.new_child(egui::UiBuilder::new().max_rect(right).layout(egui::Layout::top_down(egui::Align::Min)));
             let friends_n = profile.as_ref().map(|p| p.mutual_friends_count.unwrap_or(p.mutual_friends.len() as u32)).unwrap_or(0);
             let servers_n = profile.as_ref().map(|p| p.mutual_guilds.len()).unwrap_or(0);
@@ -3555,8 +3607,8 @@ impl RustCord {
             if !labels.iter().any(|(k, _)| *k == tab) && !(matches!(tab, TAB_BOARD | TAB_FIRST) && profile.is_none()) {
                 tab = if tab == TAB_FIRST { labels[0].0 } else { TAB_ACTIVITY };
             }
-            rui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 24.0;
+            let mut tabs_row = |ui: &mut Ui| {
+                ui.spacing_mut().item_spacing.x = if cfg!(target_os = "android") { 12.0 } else { 24.0 };
                 for (kind, label) in labels.iter() {
                     let selected = tab == *kind;
                     let g = ui.painter().layout_no_wrap(label.clone(), bold_font(14.0), Color32::PLACEHOLDER);
@@ -3580,7 +3632,11 @@ impl RustCord {
                         tab = *kind;
                     }
                 }
-            });
+            };
+            #[cfg(target_os = "android")]
+            rui.horizontal_wrapped(&mut tabs_row);
+            #[cfg(not(target_os = "android"))]
+            rui.horizontal(tabs_row);
             let y = rui.cursor().top();
             rui.painter().hline(right.x_range(), y - 0.5, Stroke::new(1.0_f32, t.border_subtle));
             // (8 px to the panel, whose content starts 10 px in; the row

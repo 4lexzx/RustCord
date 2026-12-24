@@ -75,6 +75,13 @@ impl RustCord {
         let mut burst = picker.burst;
         let first_frame = ctx.cumulative_pass_nr() <= opened + 1;
         let (w, h) = (expression::REACT_W, expression::REACT_H);
+        // Mobile: the 430-wide desktop picker cannot fit a ~384 dp screen.
+        #[cfg(target_os = "android")]
+        let w = {
+            let ins = crate::android::insets_dp(ctx);
+            let scr = ctx.screen_rect();
+            w.min(scr.width() - ins.left - ins.right - 16.0).max(260.0)
+        };
         let mut picked = None;
         let area = egui::Area::new(egui::Id::new("emoji_picker"))
             .order(order)
