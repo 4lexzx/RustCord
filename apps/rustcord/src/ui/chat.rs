@@ -1693,11 +1693,31 @@ impl RustCord {
                             ui.add_space(4.0);
                         }
                         // Name with its emoji drawn as pictures (e.g. "🧽 | queue").
+                        // Mobile (Discord app): two lines, the topic as a small
+                        // subtitle under the channel name instead of inline.
                         let y = ui.max_rect().center().y;
                         let x = ui.cursor().min.x;
                         let painter = ui.painter().clone();
+                        #[cfg(not(target_os = "android"))]
                         let r = super::paint_text_emoji(ui, &painter, pos2(x, y), &name, crate::style::medium(16.0), t.header_primary);
-                        let (_, title) = ui.allocate_exact_size(vec2(r.width(), 24.0), if is_group || channel.guild_id.is_some() { Sense::click() } else { Sense::hover() });
+                        #[cfg(target_os = "android")]
+                        let r = {
+                            let name_r = super::paint_text_emoji(ui, &painter, pos2(x, y - 10.0), &name, crate::style::medium(16.0), t.header_primary);
+                            let mut w = name_r.width();
+                            if channel.guild_id.is_some() && !via_favorites && !is_forum {
+                                if let Some(topic) = channel.topic.as_deref().filter(|s| !s.is_empty()) {
+                                    let tw = painter.layout_no_wrap(topic.to_string(), FontId::proportional(12.0), t.text_muted).size().x;
+                                    painter.text(pos2(x, y + 12.0), Align2::LEFT_CENTER, topic, FontId::proportional(12.0), t.text_muted);
+                                    w = w.max(tw.min(ui.available_width().max(0.0)));
+                                }
+                            }
+                            Rect::from_min_max(name_r.min, pos2(name_r.min.x + w, name_r.max.y))
+                        };
+                        #[cfg(not(target_os = "android"))]
+                        let title_h = 24.0;
+                        #[cfg(target_os = "android")]
+                        let title_h = 36.0;
+                        let (_, title) = ui.allocate_exact_size(vec2(r.width(), title_h), if is_group || channel.guild_id.is_some() { Sense::click() } else { Sense::hover() });
                         // A server channel's title: its menu, with Copy Topic.
                         if channel.guild_id.is_some() && title.secondary_clicked() {
                             title_menu = title.interact_pointer_pos();
@@ -1739,7 +1759,10 @@ impl RustCord {
                             }
                         }
                         // (A forum's topic is its post guidelines, which Discord
-                        // shows above the posts, not here.)
+                        // shows above the posts, not here. On mobile the topic
+                        // is the subtitle under the name, painted above.)
+                        #[cfg(not(target_os = "android"))]
+                        {
                         if let Some(topic) = channel.topic.as_deref().filter(|s| !s.is_empty() && !via_favorites && !is_forum) {
                             ui.add_space(6.0);
                             ui.label(RichText::new("|").color(t.channel_default));
@@ -1755,6 +1778,7 @@ impl RustCord {
                             if cut {
                                 resp.on_hover_text(topic);
                             }
+                        }
                         }
                     });
                     let right = ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -7605,9 +7629,19 @@ impl RustCord {
         }
         let mut choice = None;
 
+        // Mobile: a bottom sheet (Discord app style), anchored to the bottom
+        // instead of at the press point, at full width.
+        #[cfg(not(target_os = "android"))]
+        let (menu_pos, menu_w) = (cm.pos, if moderates && clicked_emoji.is_some() { 264.0 } else { 204.0 });
+        #[cfg(target_os = "android")]
+        let (menu_pos, menu_w) = {
+            let ins = crate::android::insets_dp(ctx);
+            let scr = ctx.screen_rect();
+            (pos2(scr.left() + ins.left + 8.0, scr.bottom() - ins.bottom - 8.0), (scr.width() - ins.left - ins.right - 16.0).max(260.0))
+        };
         let area = egui::Area::new(egui::Id::new("message_context_menu"))
             .order(Order::Foreground)
-            .fixed_pos(cm.pos)
+            .fixed_pos(menu_pos)
             .constrain(true)
             .show(ctx, |ui| {
                 Frame::none()
@@ -7617,7 +7651,7 @@ impl RustCord {
                     .shadow(egui::epaint::Shadow { offset: vec2(0.0, 6.0), blur: 18.0, spread: 0.0, color: Color32::from_black_alpha(120) })
                     .inner_margin(8.0)
                     .show(ui, |ui| {
-                        ui.set_width(if moderates && clicked_emoji.is_some() { 264.0 } else { 204.0 });
+                        ui.set_width(menu_w);
                         ui.spacing_mut().item_spacing.y = 1.0;
                         if live {
                             // Frequently used reactions and "Add Reaction", where you

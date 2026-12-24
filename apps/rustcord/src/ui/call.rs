@@ -900,17 +900,47 @@ impl RustCord {
             }
             y += 56.0;
         }
-        let b = Rect::from_center_size(pos2(c.x, y + 24.0), vec2(156.0, 42.0));
-        let r = ui.interact(b, egui::Id::new("call_join"), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
-        let fill = if r.hovered() { VOICE_GREEN.lerp_to_gamma(Color32::WHITE, 0.1) } else { VOICE_GREEN };
-        ui.painter().rect_filled(b, 10.0, fill);
-        ui.painter().text(b.center(), Align2::CENTER_CENTER, crate::i18n::tr(if self.is_stage(channel) { "Join Stage" } else { "Join Voice" }), bold_font(15.0), Color32::WHITE);
-        if let Some(other) = self.voice.as_ref().map(|v| v.channel).filter(|c| *c != channel) {
-            let other = self.store.channels.get(&other).and_then(|c| c.name.clone()).unwrap_or_default();
-            p.text(pos2(c.x, b.bottom() + 16.0), Align2::CENTER_CENTER, crate::i18n::trf("You'll leave {other}.", &[("other", &other)]), FontId::proportional(13.0), t.text_muted);
+        // Mobile (Discord app): a bottom bar with the mic toggle and the big
+        // green Join Voice button, instead of the centred desktop button.
+        #[cfg(target_os = "android")]
+        {
+            let bar = Rect::from_min_max(pos2(area.left() + 16.0, area.bottom() - 80.0), pos2(area.right() - 16.0, area.bottom() - 16.0));
+            ui.painter().rect_filled(bar, 18.0, SECTION_BG);
+            let mic_r = Rect::from_center_size(pos2(bar.left() + 36.0, bar.center().y), vec2(48.0, 48.0));
+            let mr = ui.interact(mic_r, egui::Id::new("call_lobby_mic"), Sense::click());
+            let muted = self.self_mute || self.self_deaf;
+            ui.painter().text(mic_r.center(), Align2::CENTER_CENTER, if muted { MIC_OFF } else { icon::MIC }, icon_font(24.0), if muted { t.danger } else { t.header_primary });
+            if mr.clicked() {
+                self.toggle_self_mute();
+            }
+            let jb = Rect::from_min_max(pos2(bar.left() + 72.0, bar.top() + 8.0), pos2(bar.right() - 12.0, bar.bottom() - 8.0));
+            let r = ui.interact(jb, egui::Id::new("call_join"), Sense::click());
+            let fill = if r.hovered() { VOICE_GREEN.lerp_to_gamma(Color32::WHITE, 0.1) } else { VOICE_GREEN };
+            ui.painter().rect_filled(jb, 14.0, fill);
+            ui.painter().text(jb.center(), Align2::CENTER_CENTER, crate::i18n::tr(if self.is_stage(channel) { "Join Stage" } else { "Join Voice" }), bold_font(16.0), Color32::WHITE);
+            if let Some(other) = self.voice.as_ref().map(|v| v.channel).filter(|c| *c != channel) {
+                let other = self.store.channels.get(&other).and_then(|c| c.name.clone()).unwrap_or_default();
+                p.text(pos2(c.x, bar.top() - 14.0), Align2::CENTER_CENTER, crate::i18n::trf("You'll leave {other}.", &[("other", &other)]), FontId::proportional(13.0), t.text_muted);
+            }
+            if r.clicked() {
+                self.join_voice(channel);
+            }
+            return;
         }
-        if r.clicked() {
-            self.join_voice(channel);
+        #[cfg(not(target_os = "android"))]
+        {
+            let b = Rect::from_center_size(pos2(c.x, y + 24.0), vec2(156.0, 42.0));
+            let r = ui.interact(b, egui::Id::new("call_join"), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
+            let fill = if r.hovered() { VOICE_GREEN.lerp_to_gamma(Color32::WHITE, 0.1) } else { VOICE_GREEN };
+            ui.painter().rect_filled(b, 10.0, fill);
+            ui.painter().text(b.center(), Align2::CENTER_CENTER, crate::i18n::tr(if self.is_stage(channel) { "Join Stage" } else { "Join Voice" }), bold_font(15.0), Color32::WHITE);
+            if let Some(other) = self.voice.as_ref().map(|v| v.channel).filter(|c| *c != channel) {
+                let other = self.store.channels.get(&other).and_then(|c| c.name.clone()).unwrap_or_default();
+                p.text(pos2(c.x, b.bottom() + 16.0), Align2::CENTER_CENTER, crate::i18n::trf("You'll leave {other}.", &[("other", &other)]), FontId::proportional(13.0), t.text_muted);
+            }
+            if r.clicked() {
+                self.join_voice(channel);
+            }
         }
     }
 

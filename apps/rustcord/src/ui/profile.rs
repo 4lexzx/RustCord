@@ -2414,11 +2414,13 @@ impl RustCord {
         // status bar, with its own back bar, and the card scrolls inside it.
         #[cfg(target_os = "android")]
         let (sheet_pos, sheet_w, sheet_h) = {
+            // Full-bleed bottom sheet like Discord mobile's profile: edge to
+            // edge, anchored at the bottom (constrain pulls it up to fit).
             let ins = crate::android::insets_dp(ctx);
             let scr = ctx.screen_rect();
-            let w = (scr.width() - ins.left - ins.right - 32.0).max(260.0);
+            let w = (scr.width() - ins.left - ins.right).max(260.0);
             let h = (scr.height() - ins.top - ins.bottom - 24.0).max(200.0);
-            (pos2(scr.left() + ins.left + 16.0, scr.top() + ins.top + 12.0), w, h)
+            (pos2(scr.left() + ins.left, scr.bottom() - ins.bottom), w, h)
         };
         #[cfg(target_os = "android")]
         let area_pos = sheet_pos;
@@ -2436,10 +2438,19 @@ impl RustCord {
                 motion::tag(ui, Motion::Slide(vec2(if leftwards { -10.0 } else { 10.0 }, 0.0)), user.id.0 ^ guild.map_or(0, |g| g.0.rotate_left(1)));
                 let bg_slot = ui.painter().add(egui::Shape::Noop);
                 let inset = self.popout_inset(user.id, guild);
-                let frame = Frame::none().rounding(8.0).show(ui, |ui| {
+                #[cfg(not(target_os = "android"))]
+                let rounding = 8.0;
+                #[cfg(target_os = "android")]
+                let rounding = Rounding { nw: 16.0, ne: 16.0, sw: 0.0, se: 0.0 };
+                let frame = Frame::none().rounding(rounding).show(ui, |ui| {
                     #[cfg(target_os = "android")]
                     {
                         let t = self.theme.clone();
+                        // Drag handle pill, like Discord mobile's sheets.
+                        ui.horizontal_centered(|ui| {
+                            let (r, _) = ui.allocate_exact_size(vec2(36.0, 14.0), Sense::hover());
+                            ui.painter().rect_filled(Rect::from_center_size(r.center(), vec2(36.0, 5.0)), 2.5, t.text_muted.gamma_multiply(0.6));
+                        });
                         ui.horizontal(|ui| {
                             let (r, resp) = ui.allocate_exact_size(vec2(44.0, 44.0), Sense::click());
                             if resp.hovered() {

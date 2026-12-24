@@ -1792,6 +1792,25 @@ impl RustCord {
                         // Discord's "Discover", 20 px bold, in the header.
                         let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), super::dense(32.0)), Sense::hover());
                         ui.painter().text(pos2(r.left() + 8.0, r.center().y), Align2::LEFT_CENTER, crate::i18n::tr("Discover"), bold_font(20.0), t.header_primary);
+                    } else if home && cfg!(target_os = "android") {
+                        // Discord mobile's DM header: a "Messages" title, a
+                        // search button and a blue "+" compose button (both
+                        // open the conversation switcher).
+                        let full = ui.available_width();
+                        ui.painter().text(pos2(ui.cursor().min.x + 8.0, ui.max_rect().center().y), Align2::LEFT_CENTER, crate::i18n::tr("Messages"), bold_font(19.0), t.header_primary);
+                        ui.add_space((full - 112.0).max(0.0));
+                        let (sr, sb) = ui.allocate_exact_size(vec2(40.0, 40.0), Sense::click());
+                        super::paint_icon(ui.painter(), Rect::from_center_size(sr.center(), vec2(22.0, 22.0)), icon::SEARCH, t.interactive_normal);
+                        if sb.clicked() {
+                            open_switcher = true;
+                        }
+                        ui.add_space(8.0);
+                        let (pr, pb) = ui.allocate_exact_size(vec2(36.0, 36.0), Sense::click());
+                        ui.painter().rect_filled(pr, 8.0, t.accent);
+                        super::paint_icon(ui.painter(), Rect::from_center_size(pr.center(), vec2(20.0, 20.0)), icon::ADD, Color32::WHITE);
+                        if pb.clicked() {
+                            open_switcher = true;
+                        }
                     } else if home {
                         // Discord's grey button, label centred in 14 px medium.
                         let (r, b) = ui.allocate_exact_size(vec2(ui.available_width(), super::dense(32.0)), Sense::click());

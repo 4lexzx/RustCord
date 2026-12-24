@@ -1,0 +1,19 @@
+feature,area,priority,original,clone,notes
+Lista de DMs a todo ancho con buscador,home,must,yes,partial,S01: titulo Messages + boton +; hoy buscador pill de escritorio
+Rail de servidores permanente 72dp,home,must,yes,partial,S01/S02 en 359.24: rail siempre visible con badges e indicador; sin cajon
+Cabecera de chat dos lineas (canal + tema),chat,must,yes,partial,S03: hoy tema en linea tras | en escritorio
+Composer pill con + gift emoji mic,chat,must,yes,yes,S03: ya existe en el composer de RustCord
+Agrupacion de mensajes consecutivos,chat,must,yes,partial,S03: avatar solo al inicio del grupo
+Preview de voz con participantes y Join Voice,voz,must,yes,partial,S04: hoja inferior sobre la lista + barra verde (implementada en RustCord como lobby a pantalla completa, pendiente como hoja)
+Vista de llamada en grid con controles pill,voz,must,yes,partial,S05: tiles con nombre y borde al hablar; controles abajo
+Menu de mensaje por pulsacion larga con reacciones rapidas,chat,must,yes,yes,S10: implementado y verificado en demo
+Selector de expresiones en hoja inferior con tabs,chat,should,yes,partial,S06: tabs Emoji/GIFs/Stickers y buscador; ancho ya limitado
+Perfil completo en hoja con banner y acciones,perfil,should,yes,partial,S08: popout como hoja implementado; verificar con cuenta real
+Lista de miembros a pantalla completa,perfil,should,yes,yes,S11: pagina propia con boton atras
+Amigos con tabs Online/All/Pending,home,should,yes,partial,S07: pagina existe; adaptarla a movil
+Barra de pestanas inferior (Chats/Amigos/Tu),navegacion,should,yes,skip,359.24 no usa tabs: navegacion = rail + barra de usuario; se quita de movil
+Ajustes en una columna,ajustes,could,yes,partial,S09: hoy dos columnas estrechas
+Carpetas de servidores en el cajon,home,could,yes,partial,S02: el rail de escritorio ya las dibuja
+Marca y assets de Discord,branding,skip,yes,skip,Es de Discord; RustCord usa sus propios iconos/fuentes
+Tienda y Nitro de Discord,monetizacion,skip,yes,skip,Producto de Discord; no aplica al port personal
+Red de usuarios y contenido ajeno,contenido,skip,yes,skip,No se puede clonar; se usan los servidores de la cuenta del usuario
