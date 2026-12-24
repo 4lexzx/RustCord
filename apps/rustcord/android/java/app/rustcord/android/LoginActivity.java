@@ -8,6 +8,7 @@ import android.os.Bundle;
 import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.JavascriptInterface;
+import android.webkit.PermissionRequest;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
@@ -29,16 +30,24 @@ public final class LoginActivity extends Activity {
 
     private final class Bridge {
         @JavascriptInterface
+        public void log(String msg) {
+            android.util.Log.i("RustCordLogin", String.valueOf(msg));
+        }
+
+        @JavascriptInterface
         public void onToken(String token) {
+            android.util.Log.i("RustCordLogin", "onToken len=" + (token == null ? 0 : token.length()));
             if (token == null || token.length() < 16) {
                 return;
             }
             saved = true;
             UiBridge.secureSave(token.trim());
             UiBridge.setLoginState("done");
+            android.util.Log.i("RustCordLogin", "token saved, loadback len=" + UiBridge.secureLoad().length());
             try {
                 UiBridge.nativeTokenReady();
-            } catch (Throwable ignored) {
+            } catch (Throwable t) {
+                android.util.Log.e("RustCordLogin", "nativeTokenReady failed", t);
             }
             runOnUiThread(() -> finish());
         }
@@ -70,8 +79,52 @@ public final class LoginActivity extends Activity {
                 + "AppleWebKit/537.36 (KHTML, like Gecko) "
                 + "Chrome/140.0.0.0 Safari/537.36");
 
-        web.setWebChromeClient(new WebChromeClient());
+        web.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public void onPermissionRequest(PermissionRequest request) {
+                // The WebView gets the microphone only if Android granted it
+                // to the app (the native voice path uses the same permission).
+                boolean ok = checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)
+                        == android.content.pm.PackageManager.PERMISSION_GRANTED;
+                String[] wanted = request.getResources();
+                java.util.List<String> grant = new java.util.ArrayList<>();
+                for (String r : wanted) {
+                    if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(r) && ok) {
+                        grant.add(r);
+                    }
+                    if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(r) && ok) {
+                        grant.add(r);
+                    }
+                }
+                if (grant.isEmpty()) {
+                    request.deny();
+                } else {
+                    request.grant(grant.toArray(new String[0]));
+                }
+            }
+        });
         web.setWebViewClient(new WebViewClient() {
+            // Install the login-response hook before the page's own scripts
+            // run (same protocol as the desktop login: the token arrives in
+            // the /auth/login (or /auth/mfa/*) response body).
+            @Override
+            public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
+                super.onPageStarted(view, url, favicon);
+                String host = Uri.parse(url).getHost();
+                if (host == null || !(host.equals("discord.com") || host.endsWith(".discord.com"))) {
+                    return;
+                }
+                view.evaluateJavascript(
+                        "(function(){if(window.__rcHook)return;window.__rcHook=1;"
+                                + "function grab(t){try{var j=JSON.parse(t);if(j&&typeof j.token==='string'&&j.token.length>16){RustCordBridge.log('hook captured token');RustCordBridge.onToken(j.token);}}catch(e){}}"
+                                + "var OF=window.fetch;"
+                                + "if(OF){window.fetch=function(){var p=OF.apply(this,arguments);try{var u=arguments[0];var url=(u&&u.url)||u;if(typeof url==='string'&&/\\/auth\\/(login|mfa)/.test(url)){p.then(function(r){try{r.clone().text().then(grab);}catch(e){}});}}catch(e){}return p;};}"
+                                + "var OX=XMLHttpRequest.prototype.open,OS=XMLHttpRequest.prototype.send;"
+                                + "XMLHttpRequest.prototype.open=function(m,u){this.__rcUrl=u;return OX.apply(this,arguments);};"
+                                + "XMLHttpRequest.prototype.send=function(){try{if(this.__rcUrl&&/\\/auth\\/(login|mfa)/.test(this.__rcUrl)){var s=this;s.addEventListener('load',function(){grab(s.responseText);});}}catch(e){}return OS.apply(this,arguments);};"
+                                + "RustCordBridge.log('hook installed');})()",
+                        null);
+            }
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 Uri url = request.getUrl();
